@@ -21,7 +21,13 @@ import {
   CheckCircle2,
   AlertCircle,
   HelpCircle,
-  ArrowRight
+  ArrowRight,
+  Smartphone,
+  Copy,
+  Check,
+  Send,
+  Zap,
+  ShieldCheck
 } from 'lucide-react';
 
 export const SettingsManager: React.FC = () => {
@@ -42,7 +48,7 @@ export const SettingsManager: React.FC = () => {
   } = useFinance();
 
   // Tab
-  const [activeTab, setActiveTab] = useState<'income' | 'exact' | 'variable' | 'goals'>('income');
+  const [activeTab, setActiveTab] = useState<'income' | 'exact' | 'variable' | 'goals' | 'automation'>('income');
 
   // Income modal/form states
   const [incomeName, setIncomeName] = useState('');
@@ -77,6 +83,14 @@ export const SettingsManager: React.FC = () => {
   const [editingGoalId, setEditingGoalId] = useState<string | null>(null);
   const [showGoalForm, setShowGoalForm] = useState(false);
 
+  // Automation / Webhook states
+  const [webhookTestText, setWebhookTestText] = useState('Você pagou R$ 18,50 em Supermercado Dia');
+  const [webhookStatus, setWebhookStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [isTestingWebhook, setIsTestingWebhook] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+
+  const webhookBaseUrl = typeof window !== 'undefined' ? `${window.location.origin}/api/webhook` : 'https://seu-app.vercel.app/api/webhook';
+
   // Calculations for base salary and fixed cost
   const totalGrossIncome = state.incomeSources.reduce((acc, i) => acc + (i.active ? i.grossAmount : 0), 0);
   const totalNetIncome = state.incomeSources.reduce((acc, i) => acc + (i.active ? i.netAmount : 0), 0);
@@ -90,7 +104,6 @@ export const SettingsManager: React.FC = () => {
     const gross = parseFloat(incomeGross.replace(',', '.'));
     let net = parseFloat(incomeNet.replace(',', '.'));
     if (isNaN(net) || net <= 0) {
-      // Automatic CLT estimation if blank (~INSS)
       net = gross <= 3000 ? gross * 0.915 : gross * 0.85;
     }
     if (isNaN(gross) || gross <= 0) return;
@@ -245,6 +258,51 @@ export const SettingsManager: React.FC = () => {
     return goal.manualTargetAmount || 18000;
   };
 
+  // Testar Webhook
+  const handleTestWebhook = async () => {
+    setIsTestingWebhook(true);
+    setWebhookStatus(null);
+
+    try {
+      const res = await fetch('/api/webhook', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer 1306',
+        },
+        body: JSON.stringify({
+          textoNotificacao: webhookTestText,
+        }),
+      });
+
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setWebhookStatus({
+          type: 'success',
+          message: `Sucesso! Registrado: "${data.transaction?.description}" - ${formatCurrency(data.transaction?.amount)} na tag ${data.transaction?.tags?.[0]}`,
+        });
+      } else {
+        setWebhookStatus({
+          type: 'error',
+          message: data.error || 'Falha ao processar notificação no webhook.',
+        });
+      }
+    } catch (err: any) {
+      setWebhookStatus({
+        type: 'error',
+        message: `Erro na requisição: ${err.message}`,
+      });
+    } finally {
+      setIsTestingWebhook(false);
+    }
+  };
+
+  const handleCopyWebhookUrl = () => {
+    navigator.clipboard.writeText(webhookBaseUrl);
+    setCopiedUrl(true);
+    setTimeout(() => setCopiedUrl(false), 2000);
+  };
+
   return (
     <div className="space-y-6">
       {/* Top Header */}
@@ -257,7 +315,7 @@ export const SettingsManager: React.FC = () => {
             <h1 className="text-xl font-bold text-slate-800">Configurações & Cadastros Recorrentes</h1>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            Nenhuma regra fica presa no código. Edite fontes de renda, contas fixas, limites variáveis e metas.
+            Nenhuma regra fica presa no código. Edite rendas, contas fixas, metas e configure automações.
           </p>
         </div>
 
@@ -265,7 +323,7 @@ export const SettingsManager: React.FC = () => {
         <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl self-stretch sm:self-auto overflow-x-auto">
           <button
             onClick={() => setActiveTab('income')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition whitespace-nowrap ${
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition whitespace-nowrap cursor-pointer ${
               activeTab === 'income' ? 'bg-white text-emerald-700 shadow-2xs' : 'text-slate-600'
             }`}
           >
@@ -273,7 +331,7 @@ export const SettingsManager: React.FC = () => {
           </button>
           <button
             onClick={() => setActiveTab('exact')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition whitespace-nowrap ${
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition whitespace-nowrap cursor-pointer ${
               activeTab === 'exact' ? 'bg-white text-emerald-700 shadow-2xs' : 'text-slate-600'
             }`}
           >
@@ -281,7 +339,7 @@ export const SettingsManager: React.FC = () => {
           </button>
           <button
             onClick={() => setActiveTab('variable')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition whitespace-nowrap ${
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition whitespace-nowrap cursor-pointer ${
               activeTab === 'variable' ? 'bg-white text-emerald-700 shadow-2xs' : 'text-slate-600'
             }`}
           >
@@ -289,14 +347,125 @@ export const SettingsManager: React.FC = () => {
           </button>
           <button
             onClick={() => setActiveTab('goals')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition whitespace-nowrap ${
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition whitespace-nowrap cursor-pointer ${
               activeTab === 'goals' ? 'bg-white text-emerald-700 shadow-2xs' : 'text-slate-600'
             }`}
           >
             🎯 Metas ({state.goals.length})
           </button>
+          <button
+            onClick={() => setActiveTab('automation')}
+            className={`px-3 py-1.5 text-xs font-bold rounded-lg transition whitespace-nowrap cursor-pointer flex items-center gap-1 ${
+              activeTab === 'automation' ? 'bg-emerald-600 text-white shadow-2xs' : 'text-emerald-700 bg-emerald-50'
+            }`}
+          >
+            <Smartphone className="w-3.5 h-3.5" /> Google Pay Auto
+          </button>
         </div>
       </div>
+
+      {/* TAB 5: AUTOMATION GOOGLE PAY (WEBHOOK) */}
+      {activeTab === 'automation' && (
+        <div className="space-y-6 animate-in fade-in duration-200">
+          <div className="bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-950 text-white p-6 rounded-2xl shadow-md space-y-4">
+            <div className="flex items-center gap-3 border-b border-white/10 pb-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center border border-emerald-500/30">
+                <Smartphone className="w-6 h-6" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-white flex items-center gap-2">
+                  Automação de Pagamentos por Aproximação (Google Pay / Carteira)
+                </h2>
+                <p className="text-xs text-slate-300">
+                  Cadastre gastos automaticamente no banco Neon no exato instante em que aproximar seu celular na maquininha!
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <div className="bg-white/10 backdrop-blur-md p-4 rounded-xl border border-white/10 space-y-2">
+                <span className="text-[11px] font-bold text-emerald-300 uppercase tracking-wider block">
+                  1. URL do seu Webhook
+                </span>
+                <div className="flex items-center gap-2 bg-slate-950/60 p-2.5 rounded-lg border border-white/10">
+                  <input
+                    type="text"
+                    readOnly
+                    value={webhookBaseUrl}
+                    className="w-full bg-transparent text-slate-200 text-xs font-mono outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleCopyWebhookUrl}
+                    className="p-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white transition cursor-pointer flex items-center gap-1"
+                    title="Copiar URL"
+                  >
+                    {copiedUrl ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-300">
+                  Método HTTP: <strong className="text-white">POST</strong> | Cabeçalho de Segurança:{' '}
+                  <code className="bg-slate-950 px-1 py-0.5 rounded text-emerald-300 font-mono">Authorization: Bearer 1306</code>
+                </p>
+              </div>
+
+              <div className="bg-white/10 backdrop-blur-md p-4 rounded-xl border border-white/10 space-y-2">
+                <span className="text-[11px] font-bold text-emerald-300 uppercase tracking-wider block">
+                  2. Como integrar no Android (Tasker / MacroDroid)
+                </span>
+                <p className="text-[11px] text-slate-200 leading-relaxed">
+                  Crie um gatilho para quando chegar uma notificação da <strong>Carteira do Google</strong> ou do app do seu banco e adicione uma ação de <strong>Requisição HTTP POST</strong> enviando o JSON:
+                </p>
+                <pre className="bg-slate-950/80 p-2 rounded-lg text-[10px] text-emerald-400 font-mono overflow-x-auto">
+{`{
+  "textoNotificacao": "%notification_text%"
+}`}
+                </pre>
+              </div>
+            </div>
+
+            {/* Testador ao vivo do Webhook */}
+            <div className="bg-white/5 p-4 rounded-xl border border-white/10 space-y-3">
+              <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                <Zap className="w-4 h-4 text-emerald-400" />
+                Testar o Webhook Agora (Simular Notificação)
+              </span>
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={webhookTestText}
+                  onChange={(e) => setWebhookTestText(e.target.value)}
+                  placeholder='Ex: "Você pagou R$ 18,50 em Supermercado Dia"'
+                  className="flex-1 px-3 py-2 bg-slate-900 border border-white/20 rounded-xl text-xs text-white outline-none focus:ring-2 focus:ring-emerald-400"
+                />
+                <button
+                  type="button"
+                  onClick={handleTestWebhook}
+                  disabled={isTestingWebhook}
+                  className="px-5 py-2 bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-slate-950 font-bold text-xs rounded-xl shadow-md transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  {isTestingWebhook ? 'Enviando...' : 'Testar Webhook'}
+                </button>
+              </div>
+
+              {webhookStatus && (
+                <div
+                  className={`p-3 rounded-xl text-xs font-medium flex items-center gap-2 ${
+                    webhookStatus.type === 'success'
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                      : 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                  }`}
+                >
+                  {webhookStatus.type === 'success' ? <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" /> : <AlertCircle className="w-4 h-4 text-rose-400 flex-shrink-0" />}
+                  <span>{webhookStatus.message}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* TAB 1: INCOME SOURCES */}
       {activeTab === 'income' && (
@@ -317,7 +486,7 @@ export const SettingsManager: React.FC = () => {
                 setIncomeNet('');
                 setShowIncomeForm(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs cursor-pointer"
             >
               <Plus className="w-4 h-4" /> Adicionar Renda
             </button>
@@ -370,11 +539,11 @@ export const SettingsManager: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowIncomeForm(false)}
-                  className="px-3 py-1.5 text-xs text-slate-500 hover:bg-slate-100 rounded-lg"
+                  className="px-3 py-1.5 text-xs text-slate-500 hover:bg-slate-100 rounded-lg cursor-pointer"
                 >
                   Cancelar
                 </button>
-                <button type="submit" className="px-4 py-1.5 text-xs font-bold text-white bg-emerald-600 rounded-lg">
+                <button type="submit" className="px-4 py-1.5 text-xs font-bold text-white bg-emerald-600 rounded-lg cursor-pointer">
                   Salvar
                 </button>
               </div>
@@ -411,7 +580,7 @@ export const SettingsManager: React.FC = () => {
                       setIncomeType(inc.type);
                       setShowIncomeForm(true);
                     }}
-                    className="p-2 text-slate-400 hover:text-blue-600 rounded-lg hover:bg-slate-50"
+                    className="p-2 text-slate-400 hover:text-blue-600 rounded-lg hover:bg-slate-50 cursor-pointer"
                   >
                     <Edit3 className="w-4 h-4" />
                   </button>
@@ -419,7 +588,7 @@ export const SettingsManager: React.FC = () => {
                     onClick={() => {
                       if (confirm(`Excluir ${inc.name}?`)) deleteIncomeSource(inc.id);
                     }}
-                    className="p-2 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-slate-50"
+                    className="p-2 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-slate-50 cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -449,7 +618,7 @@ export const SettingsManager: React.FC = () => {
                 setExactInstallments('');
                 setShowExactForm(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs cursor-pointer"
             >
               <Plus className="w-4 h-4" /> Nova Conta Fixa
             </button>
@@ -514,11 +683,11 @@ export const SettingsManager: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowExactForm(false)}
-                  className="px-3 py-1.5 text-xs text-slate-500 hover:bg-slate-100 rounded-lg"
+                  className="px-3 py-1.5 text-xs text-slate-500 hover:bg-slate-100 rounded-lg cursor-pointer"
                 >
                   Cancelar
                 </button>
-                <button type="submit" className="px-4 py-1.5 text-xs font-bold text-white bg-emerald-600 rounded-lg">
+                <button type="submit" className="px-4 py-1.5 text-xs font-bold text-white bg-emerald-600 rounded-lg cursor-pointer">
                   Salvar
                 </button>
               </div>
@@ -551,7 +720,7 @@ export const SettingsManager: React.FC = () => {
                       setExactInstallments(f.remainingInstallments?.toString() || '');
                       setShowExactForm(true);
                     }}
-                    className="p-1.5 text-slate-400 hover:text-blue-600 rounded-lg hover:bg-slate-50"
+                    className="p-1.5 text-slate-400 hover:text-blue-600 rounded-lg hover:bg-slate-50 cursor-pointer"
                   >
                     <Edit3 className="w-3.5 h-3.5" />
                   </button>
@@ -559,7 +728,7 @@ export const SettingsManager: React.FC = () => {
                     onClick={() => {
                       if (confirm(`Excluir conta fixa ${f.name}?`)) deleteExactExpense(f.id);
                     }}
-                    className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-slate-50"
+                    className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-slate-50 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -590,7 +759,7 @@ export const SettingsManager: React.FC = () => {
                 setVarDueDay('15');
                 setShowVarForm(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs cursor-pointer"
             >
               <Plus className="w-4 h-4" /> Adicionar Variável
             </button>
@@ -642,11 +811,11 @@ export const SettingsManager: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowVarForm(false)}
-                  className="px-3 py-1.5 text-xs text-slate-500 hover:bg-slate-100 rounded-lg"
+                  className="px-3 py-1.5 text-xs text-slate-500 hover:bg-slate-100 rounded-lg cursor-pointer"
                 >
                   Cancelar
                 </button>
-                <button type="submit" className="px-4 py-1.5 text-xs font-bold text-white bg-emerald-600 rounded-lg">
+                <button type="submit" className="px-4 py-1.5 text-xs font-bold text-white bg-emerald-600 rounded-lg cursor-pointer">
                   Salvar
                 </button>
               </div>
@@ -679,7 +848,7 @@ export const SettingsManager: React.FC = () => {
                       setVarDueDay(v.dueDay.toString());
                       setShowVarForm(true);
                     }}
-                    className="p-1.5 text-slate-400 hover:text-blue-600 rounded-lg hover:bg-slate-50"
+                    className="p-1.5 text-slate-400 hover:text-blue-600 rounded-lg hover:bg-slate-50 cursor-pointer"
                   >
                     <Edit3 className="w-4 h-4" />
                   </button>
@@ -687,7 +856,7 @@ export const SettingsManager: React.FC = () => {
                     onClick={() => {
                       if (confirm(`Excluir ${v.name}?`)) deleteVariableExpense(v.id);
                     }}
-                    className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-slate-50"
+                    className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-slate-50 cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -718,7 +887,7 @@ export const SettingsManager: React.FC = () => {
                 setGoalNotes('');
                 setShowGoalForm(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs cursor-pointer"
             >
               <Plus className="w-4 h-4" /> Nova Meta
             </button>
@@ -751,7 +920,7 @@ export const SettingsManager: React.FC = () => {
                     <option value="NxSalarioBruto">Nx Salário Bruto (Recomendado)</option>
                     <option value="NxSalarioLiquido">Nx Salário Líquido</option>
                     <option value="NxCustoFixo">Nx Custo Fixo Mensal</option>
-                    <option value="ValorManual">Valor Fixo Manual</option>
+                    <option value="ValorManual">Valor Fixo Personalizado</option>
                   </select>
                 </div>
                 {goalRule !== 'ValorManual' ? (
@@ -796,11 +965,11 @@ export const SettingsManager: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowGoalForm(false)}
-                  className="px-3 py-1.5 text-xs text-slate-500 hover:bg-slate-100 rounded-lg"
+                  className="px-3 py-1.5 text-xs text-slate-500 hover:bg-slate-100 rounded-lg cursor-pointer"
                 >
                   Cancelar
                 </button>
-                <button type="submit" className="px-4 py-1.5 text-xs font-bold text-white bg-emerald-600 rounded-lg">
+                <button type="submit" className="px-4 py-1.5 text-xs font-bold text-white bg-emerald-600 rounded-lg cursor-pointer">
                   Salvar Meta
                 </button>
               </div>
@@ -841,7 +1010,7 @@ export const SettingsManager: React.FC = () => {
                           setGoalNotes(g.notes || '');
                           setShowGoalForm(true);
                         }}
-                        className="p-1.5 text-slate-400 hover:text-blue-600 rounded-lg hover:bg-slate-50"
+                        className="p-1.5 text-slate-400 hover:text-blue-600 rounded-lg hover:bg-slate-50 cursor-pointer"
                       >
                         <Edit3 className="w-4 h-4" />
                       </button>
@@ -849,7 +1018,7 @@ export const SettingsManager: React.FC = () => {
                         onClick={() => {
                           if (confirm(`Excluir meta ${g.name}?`)) deleteGoal(g.id);
                         }}
-                        className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-slate-50"
+                        className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-slate-50 cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
