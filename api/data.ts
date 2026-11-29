@@ -1,23 +1,23 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { getDb, ensureTablesAndSeed } from './_db';
+import { getDb, ensureTablesAndSeed } from './_db.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  // CORS Headers
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version'
-  );
-
-  if (req.method === 'OPTIONS') {
-    return res.status(200).end();
-  }
-
-  const sql = getDb();
-
   try {
+    // CORS Headers
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version'
+    );
+
+    if (req.method === 'OPTIONS') {
+      return res.status(200).end();
+    }
+
+    const sql = getDb();
+
     // Garante schema e seed
     await ensureTablesAndSeed(sql);
 
@@ -113,7 +113,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     if (req.method === 'POST') {
-      const body = req.body;
+      let body = req.body;
+      if (typeof body === 'string') {
+        try {
+          body = JSON.parse(body);
+        } catch {
+          body = {};
+        }
+      }
+      body = body || {};
+
       const {
         incomeSources,
         exactFixedExpenses,
@@ -124,7 +133,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         audits,
       } = body;
 
-      // Sincronização / Atualização em lote
       if (tags && Array.isArray(tags)) {
         for (const t of tags) {
           await sql`
@@ -231,9 +239,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(200).json({ success: true, message: 'Dados salvos no Neon PostgreSQL com sucesso!' });
     }
 
-    return res.status(405).json({ error: 'Method Not Allowed' });
+    return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   } catch (error: any) {
-    console.error('API Error:', error);
-    return res.status(500).json({ success: false, error: error.message || 'Internal Server Error' });
+    console.error('API /api/data Error:', error);
+    return res.status(500).json({ success: false, error: String(error?.message || error) });
   }
 }

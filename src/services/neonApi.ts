@@ -2,18 +2,31 @@ import { AppState } from '../types';
 
 export async function fetchNeonData(): Promise<{ success: boolean; data?: Partial<AppState>; error?: string }> {
   try {
-    const res = await fetch('/api/data');
+    const res = await fetch('/api/data', {
+      headers: {
+        'Accept': 'application/json',
+      },
+    });
+
     if (!res.ok) {
-      throw new Error(`HTTP error ${res.status}`);
+      let errText = `HTTP ${res.status}`;
+      try {
+        const errJson = await res.json();
+        if (errJson.error) errText = errJson.error;
+      } catch {
+        // resposta não JSON
+      }
+      throw new Error(errText);
     }
+
     const json = await res.json();
     if (json.success && json.data) {
       return { success: true, data: json.data };
     }
     return { success: false, error: json.error || 'Erro ao obter dados do Neon' };
   } catch (err: any) {
-    // Pode falhar se estiver rodando puramente local sem backend de API
-    return { success: false, error: err.message };
+    console.warn('fetchNeonData aviso:', err?.message || err);
+    return { success: false, error: err?.message || String(err) };
   }
 }
 
@@ -23,6 +36,7 @@ export async function syncNeonData(state: AppState): Promise<{ success: boolean;
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        'Accept': 'application/json',
       },
       body: JSON.stringify({
         incomeSources: state.incomeSources,
@@ -35,12 +49,22 @@ export async function syncNeonData(state: AppState): Promise<{ success: boolean;
       }),
     });
 
+    if (!res.ok) {
+      let errText = `HTTP ${res.status}`;
+      try {
+        const errJson = await res.json();
+        if (errJson.error) errText = errJson.error;
+      } catch {}
+      throw new Error(errText);
+    }
+
     const json = await res.json();
     if (json.success) {
       return { success: true, message: json.message };
     }
     return { success: false, error: json.error || 'Erro ao sincronizar com Neon' };
   } catch (err: any) {
-    return { success: false, error: err.message };
+    console.warn('syncNeonData aviso:', err?.message || err);
+    return { success: false, error: err?.message || String(err) };
   }
 }

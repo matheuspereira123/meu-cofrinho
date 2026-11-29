@@ -1,15 +1,9 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { getDb, ensureTablesAndSeed } from './_db';
+import { getDb, ensureTablesAndSeed } from './_db.js';
 
 export function parseGooglePayNotification(text: string): { amount: number | null; description: string } {
   const clean = text.trim();
 
-  // 1. Extrair Valor em R$
-  // Padrões comuns de notificação Google Pay / Nubank / Bancos:
-  // "Você pagou R$ 18,50 em Supermercado Dia"
-  // "Compra de R$ 35,90 aprovada em Posto Ipiranga"
-  // "Pagamento de R$ 12,00 para Padaria Real"
-  // "R$ 45,00 em Droga Raia"
   let amount: number | null = null;
   const amountMatch = clean.match(/R\$\s*(\d+(?:[.,]\d{1,2})?)/i) || clean.match(/(\d+(?:[.,]\d{2}))\s*(?:reais)?/i);
 
@@ -20,16 +14,12 @@ export function parseGooglePayNotification(text: string): { amount: number | nul
     }
   }
 
-  // 2. Extrair Estabelecimento / Descrição
   let description = clean;
-
-  // Se houver "em <Local>" ou "para <Local>" ou "no <Local>"
   const establishmentMatch = clean.match(/(?:em|para|no estabelecimento|no|na)\s+([A-Za-z0-9À-ÿ\s&.-]+?)(?:\s+(?:às|as|com|via|usando|pelo|no cartão|no cartao|\.|$))/i);
 
   if (establishmentMatch && establishmentMatch[1].trim().length > 1) {
     description = establishmentMatch[1].trim();
   } else {
-    // Remover frases de prefixo comuns
     description = description
       .replace(/(?:você|voce)?\s*(?:pagou|comprou|fez um pagamento de|compra de|pagamento de)\s*(?:r\$\s*\d+(?:[.,]\d{1,2})?)?/gi, '')
       .replace(/(?:aprovada|aprovado|confirmada|confirmado|via google pay|carteira do google)/gi, '')
@@ -41,51 +31,48 @@ export function parseGooglePayNotification(text: string): { amount: number | nul
     }
   }
 
-  // Capitalizar primeira letra
   description = description.charAt(0).toUpperCase() + description.slice(1);
-
   return { amount, description };
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  // CORS Headers
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'POST,OPTIONS');
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization'
-  );
-
-  if (req.method === 'OPTIONS') {
-    return res.status(200).end();
-  }
-
-  if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Method Not Allowed' });
-  }
-
-  // 2. Validação de Segurança (PIN / Token)
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.replace(/^Bearer\s+/i, '').trim();
-  const queryToken = (req.query.token as string) || '';
-  const expectedPin = (process.env.WEBHOOK_SECRET || process.env.VITE_APP_PIN || '1306').toString().trim();
-
-  const isAuthorized = token === expectedPin || queryToken === expectedPin;
-  if (!isAuthorized) {
-    return res.status(401).json({
-      success: false,
-      error: 'Não autorizado. Forneça o token correto no cabeçalho Authorization: Bearer <PIN> ou na query string ?token=<PIN>',
-    });
-  }
-
-  const sql = getDb();
-
   try {
-    // Garante que o schema básico exista
+    // CORS Headers
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'POST,OPTIONS');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization'
+    );
+
+    if (req.method === 'OPTIONS') {
+      return res.status(200).end();
+    }
+
+    if (req.method !== 'POST') {
+      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    }
+
+    // 2. Validação de Segurança (Token / PIN)
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.replace(/^Bearer\s+/i, '').trim();
+    const queryToken = (req.query.token as string) || '';
+    const expectedPin = (process.env.WEBHOOK_SECRET || process.env.VITE_APP_PIN || '1306').toString().trim();
+
+    const isAuthorized = token === expectedPin || queryToken === expectedPin;
+    if (!isAuthorized) {
+      return res.status(401).json({
+        success: false,
+        error: 'Não autorizado. Forneça o token correto no cabeçalho Authorization: Bearer <PIN> ou ?token=<PIN>',
+      });
+    }
+
+    // 3. Conexão com Neon
+    const sql = getDb();
     await ensureTablesAndSeed(sql);
 
-    // 3. Garantir que a Tag 'Google Pay / Auto' exista
+    // Garantir tag Google Pay / Auto
     const autoTagId = 'tag-google-pay';
     await sql`
       INSERT INTO tags (id, name, color, icon, is_custom)
@@ -95,14 +82,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         color = '#3b82f6';
     `;
 
-    const body = req.body || {};
+    // Processar body (garantindo parsing de string ou json)
+    let body = req.body;
+    if (typeof body === 'string') {
+      try {
+        body = JSON.parse(body);
+      } catch {
+        body = { textoNotificacao: body };
+      }
+    }
+    body = body || {};
+
     let {
       descricao,
       valor,
       meioPagamento,
       tag,
       textoNotificacao,
-      // Suporte a chaves em inglês comuns de apps como Tasker / Macrodroid
       description,
       amount,
       paymentMethod,
@@ -110,11 +106,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     } = body;
 
     let finalDesc = (descricao || description || '').toString().trim();
-    let finalAmount: number | null = valor !== undefined ? parseFloat(valor) : amount !== undefined ? parseFloat(amount) : null;
+    let finalAmount: number | null =
+      valor !== undefined ? parseFloat(String(valor).replace(',', '.')) : amount !== undefined ? parseFloat(String(amount).replace(',', '.')) : null;
     const finalMethod = (meioPagamento || paymentMethod || 'Crédito').toString();
-    const rawText = (textoNotificacao || notificationText || (typeof body === 'string' ? body : '')).toString().trim();
+    const rawText = (textoNotificacao || notificationText || '').toString().trim();
 
-    // Se veio texto bruto de notificação, extrair via regex inteligente
     if (rawText && (!finalDesc || finalAmount === null || isNaN(finalAmount))) {
       const parsed = parseGooglePayNotification(rawText);
       if (!finalDesc) finalDesc = parsed.description;
@@ -137,15 +133,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const today = new Date().toISOString().split('T')[0];
     const tagIds = [autoTagId];
 
-    // Se informou uma tag específica no body, tentar vincular também
     if (tag) {
-      const existingTag = await sql`SELECT id FROM tags WHERE LOWER(name) = LOWER(${tag.trim()}) LIMIT 1;`;
+      const existingTag = await sql`SELECT id FROM tags WHERE LOWER(name) = LOWER(${String(tag).trim()}) LIMIT 1;`;
       if (existingTag.length > 0) {
         tagIds.push(existingTag[0].id);
       }
     }
 
-    // 4. Salvar transação no Neon PostgreSQL
+    // 4. Inserir no Neon
     await sql`
       INSERT INTO transactions (id, description, amount, type, date, payment_method, tag_ids)
       VALUES (${txId}, ${finalDesc}, ${finalAmount}, 'expense', ${today}, ${finalMethod}, ${tagIds});
@@ -168,7 +163,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     console.error('Webhook Error:', err);
     return res.status(500).json({
       success: false,
-      error: err.message || 'Erro interno no webhook',
+      error: String(err?.message || err),
     });
   }
 }

@@ -1,10 +1,10 @@
 import { neon } from '@neondatabase/serverless';
 
-const DEFAULT_DATABASE_URL =
-  'postgresql://neondb_owner:npg_kobfSA7VB9cg@ep-snowy-frog-b6vkhgrp-pooler.c-2.sa-east-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require';
-
 export function getDb() {
-  const databaseUrl = process.env.DATABASE_URL || DEFAULT_DATABASE_URL;
+  const databaseUrl =
+    process.env.DATABASE_URL ||
+    'postgresql://neondb_owner:npg_kobfSA7VB9cg@ep-snowy-frog-b6vkhgrp-pooler.c-2.sa-east-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require';
+
   return neon(databaseUrl);
 }
 
@@ -107,7 +107,6 @@ export async function ensureTablesAndSeed(sql: ReturnType<typeof neon>) {
   const count = parseInt(existingIncomes[0].count, 10);
 
   if (count === 0) {
-    // Inserir Tags
     const initialTags = [
       { id: 'tag-1', name: 'Alimentação / Mercado', color: '#10b981', icon: 'ShoppingCart' },
       { id: 'tag-2', name: 'Lanche / Marmita', color: '#f59e0b', icon: 'Utensils' },
@@ -128,14 +127,12 @@ export async function ensureTablesAndSeed(sql: ReturnType<typeof neon>) {
       `;
     }
 
-    // Inserir Salário CLT
     await sql`
       INSERT INTO income_sources (id, name, gross_amount, net_amount, type, frequency, active)
       VALUES ('inc-1', 'Salário CLT Principal', 3000.00, 2747.00, 'CLT', 'monthly', true)
       ON CONFLICT (id) DO NOTHING;
     `;
 
-    // Inserir Contas Fixas Exatas
     const initialExact = [
       { id: 'fix-1', name: 'Wi-Fi', amount: 100.0, due_day: 10 },
       { id: 'fix-2', name: 'Netflix', amount: 25.9, due_day: 15 },
@@ -153,7 +150,6 @@ export async function ensureTablesAndSeed(sql: ReturnType<typeof neon>) {
       `;
     }
 
-    // Inserir Contas Variáveis
     const initialVariable = [
       { id: 'var-1', name: 'Energia', min_amount: 200.0, max_amount: 300.0, due_day: 15 },
       { id: 'var-2', name: 'Gasolina', min_amount: 100.0, max_amount: 250.0, due_day: 25 },
@@ -167,7 +163,6 @@ export async function ensureTablesAndSeed(sql: ReturnType<typeof neon>) {
       `;
     }
 
-    // Inserir Meta Reserva de Emergência
     await sql`
       INSERT INTO financial_goals (id, name, target_rule, multiplier, manual_target_amount, current_balance, category, notes)
       VALUES (
@@ -183,7 +178,6 @@ export async function ensureTablesAndSeed(sql: ReturnType<typeof neon>) {
       ON CONFLICT (id) DO NOTHING;
     `;
 
-    // Inserir Transações iniciais
     const today = new Date().toISOString().split('T')[0];
     await sql`
       INSERT INTO transactions (id, description, amount, type, date, payment_method, tag_ids)

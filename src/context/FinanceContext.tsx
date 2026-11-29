@@ -66,8 +66,11 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Ao iniciar, tenta carregar dados do Neon PostgreSQL (Vercel API)
   useEffect(() => {
+    let isMounted = true;
     async function initFromNeon() {
       const res = await fetchNeonData();
+      if (!isMounted) return;
+
       if (res.success && res.data) {
         const d = res.data;
         setIsNeonConnected(true);
@@ -81,9 +84,23 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           goals: d.goals?.length ? d.goals : prev.goals,
           transactions: d.transactions ? d.transactions : prev.transactions,
         }));
+      } else {
+        // Tenta mais uma vez após 2 segundos se a rota ainda estiver aquecendo (cold start)
+        setTimeout(async () => {
+          if (!isMounted) return;
+          const retry = await fetchNeonData();
+          if (retry.success && retry.data) {
+            setIsNeonConnected(true);
+            setState(prev => ({ ...prev, ...retry.data }));
+          }
+        }, 2000);
       }
     }
     initFromNeon();
+
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   // Persiste no localStorage
