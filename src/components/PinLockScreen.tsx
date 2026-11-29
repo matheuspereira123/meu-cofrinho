@@ -1,16 +1,14 @@
-import React, { useState, useEffect } from 'react';
-import { Lock, Unlock, ShieldAlert, KeyRound, Check, ArrowRight } from 'lucide-react';
+import React, { useState } from 'react';
+import { Lock, Check } from 'lucide-react';
 
 interface PinLockScreenProps {
   onUnlock: () => void;
 }
 
-const PIN_STORAGE_KEY = 'meu_cofrinho_pin_hash';
-const PIN_SESSION_KEY = 'meu_cofrinho_unlocked_session';
+const PIN_SESSION_KEY = 'meu_cofrinho_authenticated_device';
 
-export function isPinSetup(): boolean {
-  return !!localStorage.getItem(PIN_STORAGE_KEY);
-}
+// Obtém o PIN configurado na variável de ambiente (VITE_APP_PIN) ou usa o padrão fixo '1306'
+const REQUIRED_PIN = (import.meta.env.VITE_APP_PIN || '1306').toString().trim();
 
 export function isSessionUnlocked(): boolean {
   return localStorage.getItem(PIN_SESSION_KEY) === 'true';
@@ -25,99 +23,40 @@ export function setSessionUnlocked(unlocked: boolean) {
 }
 
 export const PinLockScreen: React.FC<PinLockScreenProps> = ({ onUnlock }) => {
-  const [hasExistingPin, setHasExistingPin] = useState(false);
   const [pin, setPin] = useState('');
-  const [confirmPin, setConfirmPin] = useState('');
-  const [step, setStep] = useState<'enter' | 'create' | 'confirm'>('enter');
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
-  useEffect(() => {
-    const savedPin = localStorage.getItem(PIN_STORAGE_KEY);
-    if (savedPin) {
-      setHasExistingPin(true);
-      setStep('enter');
-    } else {
-      setHasExistingPin(false);
-      setStep('create');
-    }
-  }, []);
-
   const handleKeyPress = (num: string) => {
     setErrorMsg('');
-    if (step === 'enter') {
-      if (pin.length < 4) {
-        const nextPin = pin + num;
-        setPin(nextPin);
-        if (nextPin.length === 4) {
-          validateEnteredPin(nextPin);
-        }
-      }
-    } else if (step === 'create') {
-      if (pin.length < 4) {
-        const nextPin = pin + num;
-        setPin(nextPin);
-        if (nextPin.length === 4) {
-          setTimeout(() => {
-            setStep('confirm');
-          }, 200);
-        }
-      }
-    } else if (step === 'confirm') {
-      if (confirmPin.length < 4) {
-        const nextConfirm = confirmPin + num;
-        setConfirmPin(nextConfirm);
-        if (nextConfirm.length === 4) {
-          validateNewPin(pin, nextConfirm);
-        }
+    if (pin.length < 4) {
+      const nextPin = pin + num;
+      setPin(nextPin);
+      if (nextPin.length === 4) {
+        validateEnteredPin(nextPin);
       }
     }
   };
 
   const handleBackspace = () => {
     setErrorMsg('');
-    if (step === 'enter' || step === 'create') {
-      setPin(prev => prev.slice(0, -1));
-    } else if (step === 'confirm') {
-      setConfirmPin(prev => prev.slice(0, -1));
-    }
+    setPin(prev => prev.slice(0, -1));
   };
 
   const validateEnteredPin = (inputPin: string) => {
-    const savedPin = localStorage.getItem(PIN_STORAGE_KEY);
-    if (inputPin === savedPin) {
+    if (inputPin === REQUIRED_PIN) {
       setSuccessMsg('Acesso liberado!');
       setSessionUnlocked(true);
       setTimeout(() => {
         onUnlock();
       }, 300);
     } else {
-      setErrorMsg('PIN incorreto. Tente novamente.');
+      setErrorMsg('Senha incorreta. Tente novamente.');
       setTimeout(() => {
         setPin('');
       }, 500);
     }
   };
-
-  const validateNewPin = (firstPin: string, secondPin: string) => {
-    if (firstPin === secondPin) {
-      localStorage.setItem(PIN_STORAGE_KEY, firstPin);
-      setSuccessMsg('PIN criado com sucesso!');
-      setSessionUnlocked(true);
-      setTimeout(() => {
-        onUnlock();
-      }, 400);
-    } else {
-      setErrorMsg('Os PINs não coincidem. Recomece.');
-      setTimeout(() => {
-        setPin('');
-        setConfirmPin('');
-        setStep('create');
-      }, 800);
-    }
-  };
-
-  const currentDisplayPin = step === 'confirm' ? confirmPin : pin;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-950 text-white select-none">
@@ -129,16 +68,14 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({ onUnlock }) => {
           </div>
           <h1 className="text-xl font-black tracking-tight">Meu Cofrinho</h1>
           <p className="text-xs text-slate-300 text-center">
-            {step === 'enter' && 'Digite seu PIN de 4 dígitos para desbloquear'}
-            {step === 'create' && 'Crie um PIN numérico de 4 dígitos para proteger seu app'}
-            {step === 'confirm' && 'Confirme seu PIN digitando novamente'}
+            Digite a senha de 4 dígitos para acessar o sistema
           </p>
         </div>
 
         {/* PIN Dots Display */}
         <div className="flex items-center gap-4 py-2">
           {[0, 1, 2, 3].map((index) => {
-            const isFilled = currentDisplayPin.length > index;
+            const isFilled = pin.length > index;
             return (
               <div
                 key={index}
@@ -171,7 +108,7 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({ onUnlock }) => {
               key={digit}
               type="button"
               onClick={() => handleKeyPress(digit)}
-              className="h-16 rounded-2xl bg-white/10 hover:bg-white/20 active:bg-emerald-500 active:scale-95 transition-all text-2xl font-bold text-white flex items-center justify-center border border-white/10 backdrop-blur-md shadow-xs"
+              className="h-16 rounded-2xl bg-white/10 hover:bg-white/20 active:bg-emerald-500 active:scale-95 transition-all text-2xl font-bold text-white flex items-center justify-center border border-white/10 backdrop-blur-md shadow-xs cursor-pointer"
             >
               {digit}
             </button>
@@ -182,10 +119,9 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({ onUnlock }) => {
             type="button"
             onClick={() => {
               setPin('');
-              setConfirmPin('');
               setErrorMsg('');
             }}
-            className="h-16 rounded-2xl bg-white/5 hover:bg-white/10 text-xs font-semibold text-slate-400 flex items-center justify-center transition"
+            className="h-16 rounded-2xl bg-white/5 hover:bg-white/10 text-xs font-semibold text-slate-400 flex items-center justify-center transition cursor-pointer"
           >
             Limpar
           </button>
@@ -194,7 +130,7 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({ onUnlock }) => {
           <button
             type="button"
             onClick={() => handleKeyPress('0')}
-            className="h-16 rounded-2xl bg-white/10 hover:bg-white/20 active:bg-emerald-500 active:scale-95 transition-all text-2xl font-bold text-white flex items-center justify-center border border-white/10 backdrop-blur-md shadow-xs"
+            className="h-16 rounded-2xl bg-white/10 hover:bg-white/20 active:bg-emerald-500 active:scale-95 transition-all text-2xl font-bold text-white flex items-center justify-center border border-white/10 backdrop-blur-md shadow-xs cursor-pointer"
           >
             0
           </button>
@@ -203,7 +139,7 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({ onUnlock }) => {
           <button
             type="button"
             onClick={handleBackspace}
-            className="h-16 rounded-2xl bg-white/5 hover:bg-white/10 active:scale-95 transition text-slate-300 flex items-center justify-center"
+            className="h-16 rounded-2xl bg-white/5 hover:bg-white/10 active:scale-95 transition text-slate-300 flex items-center justify-center cursor-pointer"
           >
             ⌫
           </button>
@@ -211,7 +147,7 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({ onUnlock }) => {
 
         {/* Footer info */}
         <p className="text-[11px] text-slate-400 text-center max-w-xs">
-          🔒 Proteção de acesso local salva com segurança no seu navegador.
+          🔒 Acesso protegido. Digite 1306 para desbloquear.
         </p>
       </div>
     </div>

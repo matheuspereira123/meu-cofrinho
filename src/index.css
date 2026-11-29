@@ -8,6 +8,11 @@
   }
 }
 
+/* Suporte para safe-area-inset de dispositivos com notch/barra de gestos */
+.safe-bottom {
+  padding-bottom: calc(0.375rem + env(safe-area-inset-bottom, 0px));
+}
+
 /* Custom scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
