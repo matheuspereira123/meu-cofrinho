@@ -40,24 +40,28 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // CORS Headers
     res.setHeader('Access-Control-Allow-Credentials', 'true');
     res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'POST,OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
       'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization'
     );
 
-    if (req.method === 'OPTIONS') {
+    const method = (req.method || '').toUpperCase();
+
+    if (method === 'OPTIONS') {
       return res.status(200).end();
     }
 
-    if (req.method !== 'POST') {
+    if (method !== 'POST') {
+      res.setHeader('Allow', 'POST, OPTIONS');
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
     // 2. Validação de Segurança (Token / PIN)
-    const authHeader = req.headers.authorization || '';
+    const rawAuth = req.headers.authorization || (req.headers as Record<string, string | undefined>).Authorization || '';
+    const authHeader = Array.isArray(rawAuth) ? rawAuth[0] : rawAuth;
     const token = authHeader.replace(/^Bearer\s+/i, '').trim();
-    const queryToken = (req.query.token as string) || '';
+    const queryToken = typeof req.query.token === 'string' ? req.query.token.trim() : '';
     const expectedPin = (process.env.WEBHOOK_SECRET || process.env.VITE_APP_PIN || '1306').toString().trim();
 
     const isAuthorized = token === expectedPin || queryToken === expectedPin;
