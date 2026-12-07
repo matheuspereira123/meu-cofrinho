@@ -102,6 +102,15 @@ export async function ensureTablesAndSeed(sql: ReturnType<typeof neon>) {
     );
   `;
 
+  // 8. Tabela de Configurações Globais (ex.: Marco Zero)
+  await sql`
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value JSONB NOT NULL,
+      updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    );
+  `;
+
   // SEED INICIAL SE O BANCO ESTIVER VAZIO
   const existingIncomes = await sql`SELECT count(*) FROM income_sources;`;
   const count = parseInt(existingIncomes[0].count, 10);

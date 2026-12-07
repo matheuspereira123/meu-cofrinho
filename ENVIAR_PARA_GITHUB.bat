@@ -1,4 +1,4 @@
-h@echo off
+@echo off
 set "PATH=%~dp0.tools\nodejs;%PATH%"
 echo ========================================================
 echo        Enviando Meu Cofrinho para o GitHub

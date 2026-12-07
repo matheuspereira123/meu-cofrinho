@@ -30,6 +30,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         tags,
         transactions,
         audits,
+        appSettings,
       ] = await Promise.all([
         sql`SELECT * FROM income_sources ORDER BY created_at ASC;`,
         sql`SELECT * FROM exact_fixed_expenses ORDER BY due_day ASC;`,
@@ -38,6 +39,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         sql`SELECT * FROM tags ORDER BY created_at ASC;`,
         sql`SELECT * FROM transactions ORDER BY date DESC, created_at DESC;`,
         sql`SELECT * FROM monthly_audits;`,
+        sql`SELECT * FROM app_settings;`,
       ]);
 
       const auditsRecord: Record<string, any> = {};
@@ -49,6 +51,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           closedAt: a.closed_at,
         };
       });
+
+      const marcoZeroRow = appSettings.find((s: any) => s.key === 'marco_zero');
+      const marcoZero = marcoZeroRow ? marcoZeroRow.value : undefined;
 
       return res.status(200).json({
         success: true,
@@ -108,6 +113,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             createdAt: t.created_at,
           })),
           audits: auditsRecord,
+          marcoZero,
         },
       });
     }
@@ -123,6 +129,65 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
       body = body || {};
 
+      // Ações atômicas (exclusões e Reset Marco Zero)
+      if (body.action === 'delete_transaction' && body.id) {
+        await sql`DELETE FROM transactions WHERE id = ${String(body.id)};`;
+        return res.status(200).json({ success: true, message: 'Transação removida do Neon.' });
+      }
+
+      if (body.action === 'delete_goal' && body.id) {
+        await sql`DELETE FROM financial_goals WHERE id = ${String(body.id)};`;
+        return res.status(200).json({ success: true, message: 'Caixinha/Meta removida do Neon.' });
+      }
+
+      if (body.action === 'delete_tag' && body.id) {
+        await sql`DELETE FROM tags WHERE id = ${String(body.id)};`;
+        return res.status(200).json({ success: true, message: 'Tag removida do Neon.' });
+      }
+
+      if (body.action === 'marco_zero_reset') {
+        await sql`DELETE FROM transactions;`;
+        await sql`DELETE FROM monthly_audits;`;
+
+        if (body.marcoZero) {
+          await sql`
+            INSERT INTO app_settings (key, value, updated_at)
+            VALUES ('marco_zero', ${JSON.stringify(body.marcoZero)}::jsonb, CURRENT_TIMESTAMP)
+            ON CONFLICT (key) DO UPDATE SET
+              value = EXCLUDED.value,
+              updated_at = CURRENT_TIMESTAMP;
+          `;
+        }
+
+        if (Array.isArray(body.goals)) {
+          await sql`DELETE FROM financial_goals;`;
+          for (const g of body.goals) {
+            await sql`
+              INSERT INTO financial_goals (id, name, target_rule, multiplier, manual_target_amount, current_balance, category, notes)
+              VALUES (${g.id}, ${g.name}, ${g.targetRule}, ${g.multiplier}, ${g.manualTargetAmount || null}, ${g.currentBalance}, ${g.category}, ${g.notes || null});
+            `;
+          }
+        }
+
+        if (Array.isArray(body.exactFixedExpenses)) {
+          for (const e of body.exactFixedExpenses) {
+            await sql`
+              UPDATE exact_fixed_expenses SET is_paid = ${e.isPaid || false} WHERE id = ${e.id};
+            `;
+          }
+        }
+
+        if (Array.isArray(body.variableFixedExpenses)) {
+          for (const v of body.variableFixedExpenses) {
+            await sql`
+              UPDATE variable_fixed_expenses SET actual_amount = ${v.actualAmount ?? null} WHERE id = ${v.id};
+            `;
+          }
+        }
+
+        return res.status(200).json({ success: true, message: 'Marco Zero aplicado no Neon com sucesso!' });
+      }
+
       const {
         incomeSources,
         exactFixedExpenses,
@@ -131,6 +196,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         tags,
         transactions,
         audits,
+        marcoZero,
       } = body;
 
       if (tags && Array.isArray(tags)) {
@@ -234,6 +300,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
               closed_at = EXCLUDED.closed_at;
           `;
         }
+      }
+
+      if (marcoZero && typeof marcoZero === 'object') {
+        await sql`
+          INSERT INTO app_settings (key, value, updated_at)
+          VALUES ('marco_zero', ${JSON.stringify(marcoZero)}::jsonb, CURRENT_TIMESTAMP)
+          ON CONFLICT (key) DO UPDATE SET
+            value = EXCLUDED.value,
+            updated_at = CURRENT_TIMESTAMP;
+        `;
       }
 
       return res.status(200).json({ success: true, message: 'Dados salvos no Neon PostgreSQL com sucesso!' });

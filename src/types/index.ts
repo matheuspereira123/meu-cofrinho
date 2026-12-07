@@ -71,6 +71,13 @@ export interface MonthlyAuditRecord {
   closedAt: string;
 }
 
+export interface MarcoZeroConfig {
+  enabled: boolean;
+  date: string; // YYYY-MM-DD
+  initialAccountBalance: number; // Saldo inicial livre em conta corrente
+  initialCreditInvoice: number; // Fatura atual do cartão de crédito no Marco Zero
+}
+
 export interface AppState {
   incomeSources: IncomeSource[];
   exactFixedExpenses: ExactFixedExpense[];
@@ -79,6 +86,7 @@ export interface AppState {
   tags: Tag[];
   transactions: Transaction[];
   audits: Record<string, MonthlyAuditRecord>; // key: YYYY-MM
+  marcoZero?: MarcoZeroConfig;
   supabaseConfig: {
     url: string;
     anonKey: string;

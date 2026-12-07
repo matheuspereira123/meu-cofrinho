@@ -1,6 +1,20 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { getDb, ensureTablesAndSeed } from './_db.js';
 
+export interface NotificationClassification {
+  ignored: boolean;
+  ignoreReason?: string;
+  amount: number | null;
+  description: string;
+  type: 'expense' | 'income';
+  paymentMethod: 'Pix' | 'Crédito' | 'Débito' | 'Dinheiro';
+  tagId: string;
+  tagName: string;
+  tagColor: string;
+  tagIcon: string;
+  origin: 'nubank' | 'picpay' | 'google_pay';
+}
+
 function parseAmountValue(raw: unknown): number | null {
   if (typeof raw === 'number') {
     return isFinite(raw) && raw > 0 ? raw : null;
@@ -9,7 +23,6 @@ function parseAmountValue(raw: unknown): number | null {
   const cleaned = raw.replace(/[^\d.,]/g, '').trim();
   if (!cleaned) return null;
 
-  // Trata formato brasileiro com milhar (ex.: "1.250,90") ou decimal simples ("18,50" / "18.50")
   let normalized = cleaned;
   if (cleaned.includes(',') && cleaned.includes('.')) {
     normalized = cleaned.replace(/\./g, '').replace(',', '.');
@@ -21,42 +34,271 @@ function parseAmountValue(raw: unknown): number | null {
   return !isNaN(num) && isFinite(num) && num > 0 ? num : null;
 }
 
-export function parseGooglePayNotification(text: string): { amount: number | null; description: string } {
-  const clean = text.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+export function isPromotionalNotification(text: string): boolean {
+  const lower = text.toLowerCase();
 
-  let amount: number | null = null;
+  // Verbos fortes de transação real que nunca devem ser ignorados sozinhos
+  const strongTransactionPhrases = [
+    'compra aprovada',
+    'compra no crédito',
+    'compra no credito',
+    'compra no débito',
+    'compra no debito',
+    'compra realizada',
+    'você pagou',
+    'voce pagou',
+    'pix recebido',
+    'pix enviado',
+    'transferência recebida',
+    'transferencia recebida',
+    'transferência realizada',
+    'transferencia realizada',
+    'enviou para você',
+    'enviou para voce',
+    'pagamento realizado',
+    'pagamento aprovado',
+    'você recebeu',
+    'voce recebeu',
+    'você enviou',
+    'voce enviou',
+  ];
+
+  const hasStrongTransaction = strongTransactionPhrases.some((p) => lower.includes(p));
+
+  const promoKeywords = [
+    'cashback',
+    'pré-aprovado',
+    'pre-aprovado',
+    'empréstimo',
+    'emprestimo',
+    'oferta',
+    'promoção',
+    'promocao',
+    'aproveite',
+    'desconto',
+    '% off',
+    'cupom',
+    'cupons',
+    'convide',
+    'indicou',
+    'indique e ganhe',
+    'ganhe até',
+    'ganhe ate',
+    'até r$',
+    'ate r$',
+    'limite disponível',
+    'limite disponivel',
+    'aumento de limite',
+    'aumentar seu limite',
+    'fatura fechada',
+    'fatura aberta',
+    'fatura disponível',
+    'fatura disponivel',
+    'vencimento da fatura',
+    'vence hoje',
+    'lembrete',
+    'novidade',
+    'parcele',
+    'parcelamento',
+    'resgate agora',
+    'clique aqui',
+    'confira agora',
+    'seu dinheiro rendeu',
+  ];
+
+  const hasPromo = promoKeywords.some((kw) => lower.includes(kw));
+
+  if (hasPromo && !hasStrongTransaction) {
+    return true;
+  }
+
+  // Se menciona "ganhe" / "bônus" com "até" ou sem ação de recebimento real
+  if (!hasStrongTransaction && (lower.includes('ganhe r$') || lower.includes('concorra'))) {
+    return true;
+  }
+
+  return false;
+}
+
+export function extractAmountFromText(text: string): number | null {
+  const clean = text.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
   const amountMatch =
     clean.match(/R\$\s*(\d{1,3}(?:\.\d{3})*(?:,\d{1,2})|\d+(?:[.,]\d{1,2})?)/i) ||
     clean.match(/(\d{1,3}(?:\.\d{3})*(?:,\d{1,2})|\d+(?:[.,]\d{2}))\s*(?:reais)?/i);
 
-  if (amountMatch) {
-    amount = parseAmountValue(amountMatch[1]);
+  return amountMatch ? parseAmountValue(amountMatch[1]) : null;
+}
+
+export function extractCleanTitle(text: string, origin: 'nubank' | 'picpay' | 'google_pay', type: 'expense' | 'income'): string {
+  const clean = text
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^(?:nubank|picpay|carteira do google|google pay|google wallet)\s*[:\-–|]\s*/i, '')
+    .trim();
+
+  // Caso 1 (PicPay Entrada): "João Silva enviou R$ 150,00 para você via Pix"
+  const senderBeforeEnviou = clean.match(/^([A-Za-z0-9À-ÿ\s&.'/-]{2,60}?)\s+enviou\s+(?:um\s+pix\s+(?:de\s+)?)?(?:r\$\s*[\d.,]+)?/i);
+  if (senderBeforeEnviou && !/^(você|voce)$/i.test(senderBeforeEnviou[1].trim())) {
+    const name = senderBeforeEnviou[1].trim();
+    return name.charAt(0).toUpperCase() + name.slice(1);
   }
 
-  let description = clean;
-  const establishmentMatch = clean.match(
-    /(?:em|para|no estabelecimento|no|na)\s+([A-Za-z0-9À-ÿ\s&.'/-]+?)(?:\s+(?:às|as|com|via|usando|pelo|no cartão|no cartao|cartão|cartao|••••|\*)|\s*(?:\.|$))/i
-  );
-
-  if (establishmentMatch && establishmentMatch[1].trim().length > 1) {
-    description = establishmentMatch[1].trim();
-  } else {
-    description = description
-      .replace(/(?:você|voce)?\s*(?:pagou|comprou|fez um pagamento de|compra de|pagamento de)/gi, '')
-      .replace(/r\$\s*\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?/gi, '')
-      .replace(/r\$\s*\d+(?:[.,]\d{1,2})?/gi, '')
-      .replace(/(?:aprovada|aprovado|confirmada|confirmado|via google pay|carteira do google|google wallet|google pay)/gi, '')
-      .replace(/(?:mastercard|visa|elo|amex)?\s*(?:••••|\*{2,4})\s*\d{4}/gi, '')
-      .replace(/^[,\s.-]+|[,\s.-]+$/g, '')
-      .trim();
-
-    if (!description || description.length < 2) {
-      description = 'Compra Google Pay';
+  // Caso 2 (PicPay Entrada): "Você recebeu um Pix de R$ 80,00 de Maria Oliveira" ou "Pix recebido de R$ 200,00 - Carlos Eduardo"
+  if (type === 'income') {
+    const receivedFromMatch = clean.match(
+      /(?:r\$\s*[\d.,]+)\s*(?:de|da|do|por|-|–)\s+([A-Za-z0-9À-ÿ\s&.'/-]+?)(?:\s+(?:via|pelo|no|na|em|\(|••••|\*|\.|$))/i
+    );
+    if (receivedFromMatch && receivedFromMatch[1].trim().length > 1) {
+      const name = receivedFromMatch[1].trim();
+      if (!/^(pix|picpay|nubank|transferência|transferencia)$/i.test(name)) {
+        return name.charAt(0).toUpperCase() + name.slice(1);
+      }
     }
   }
 
-  description = description.charAt(0).toUpperCase() + description.slice(1);
-  return { amount, description };
+  // Caso 3 (Nubank / PicPay Saída / Google Pay): "... em Supermercado Dia" / "... para Padaria Real"
+  const establishmentMatch = clean.match(
+    /(?:em|para|no estabelecimento|no|na)\s+([A-Za-z0-9À-ÿ\s&.'*/-]+?)(?:\s+(?:às|as|com|via|usando|pelo|no cartão|no cartao|no crédito|no credito|cartão|cartao|••••|\*)|\s*(?:\.|$))/i
+  );
+
+  if (establishmentMatch && establishmentMatch[1].trim().length > 1) {
+    const candidate = establishmentMatch[1].trim();
+    if (!/^(você|voce|crédito|credito|débito|debito|valor de|valor)$/i.test(candidate)) {
+      return candidate.charAt(0).toUpperCase() + candidate.slice(1);
+    }
+  }
+
+  // Caso 4 (Fallback com limpeza de prefixos, valores e ruídos)
+  let fallback = clean
+    .replace(/(?:você|voce)?\s*(?:realizou uma|fez uma|fez um)?\s*(?:compra aprovada|compra no crédito|compra no credito|compra no débito|compra no debito|compra|pagamento realizado|pagamento aprovado|pagamento|transferência realizada|transferencia realizada|transferência recebida|transferencia recebida|pix recebido|pix enviado|pagou|comprou|recebeu|enviou)/gi, '')
+    .replace(/(?:no valor de|valor de|via pix|para você|para voce|um pix de|no cartão|no cartao|carteira do google|google wallet|google pay|nubank|picpay)/gi, '')
+    .replace(/r\$\s*\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?/gi, '')
+    .replace(/r\$\s*\d+(?:[.,]\d{1,2})?/gi, '')
+    .replace(/(?:mastercard|visa|elo|amex)?\s*(?:••••|\*{2,4})\s*\d{4}/gi, '')
+    .replace(/^[\s,.\-–:|]+|[\s,.\-–:|]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!fallback || fallback.length < 2) {
+    if (origin === 'nubank') return 'Compra Nubank';
+    if (origin === 'picpay') return type === 'income' ? 'Recebimento PicPay' : 'Pagamento PicPay';
+    return 'Compra Google Pay';
+  }
+
+  return fallback.charAt(0).toUpperCase() + fallback.slice(1);
+}
+
+export function classifyNotification(text: string, originHint?: string): NotificationClassification {
+  const combined = `${originHint || ''} ${text}`.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const lower = combined.toLowerCase();
+
+  // 1. Verificar notificações promocionais / informativas sem transação real
+  if (isPromotionalNotification(combined)) {
+    return {
+      ignored: true,
+      ignoreReason: 'Notificação promocional ou informativa ignorada (sem transação real).',
+      amount: null,
+      description: '',
+      type: 'expense',
+      paymentMethod: 'Crédito',
+      tagId: 'tag-google-pay',
+      tagName: 'Google Pay / Auto',
+      tagColor: '#3b82f6',
+      tagIcon: 'Smartphone',
+      origin: 'google_pay',
+    };
+  }
+
+  const amount = extractAmountFromText(text) ?? extractAmountFromText(combined);
+
+  // 2. Origem PicPay
+  if (lower.includes('picpay')) {
+    const picpayIncomeKeywords = [
+      'recebeu',
+      'enviou para você',
+      'enviou para voce',
+      'pix recebido',
+      'transferência recebida',
+      'transferencia recebida',
+      'salário',
+      'salario',
+      'depósito recebido',
+      'deposito recebido',
+    ];
+
+    const isPicPayIncome = picpayIncomeKeywords.some((kw) => lower.includes(kw));
+
+    if (isPicPayIncome) {
+      return {
+        ignored: false,
+        amount,
+        description: extractCleanTitle(text, 'picpay', 'income'),
+        type: 'income',
+        paymentMethod: 'Pix',
+        tagId: 'tag-picpay-entrada',
+        tagName: 'PicPay / Entrada',
+        tagColor: '#10b981',
+        tagIcon: 'ArrowDownLeft',
+        origin: 'picpay',
+      };
+    }
+
+    // PicPay Saída (enviou, pagou, pix enviado, pagamento realizado, transferência realizada)
+    return {
+      ignored: false,
+      amount,
+      description: extractCleanTitle(text, 'picpay', 'expense'),
+      type: 'expense',
+      paymentMethod: 'Pix',
+      tagId: 'tag-picpay-pix',
+      tagName: 'PicPay / Pix',
+      tagColor: '#16a34a',
+      tagIcon: 'Send',
+      origin: 'picpay',
+    };
+  }
+
+  // 3. Origem Nubank
+  if (
+    lower.includes('nubank') ||
+    lower.includes('nu pagamentos') ||
+    lower.includes('compra no crédito') ||
+    lower.includes('compra no credito') ||
+    lower.includes('compra aprovada')
+  ) {
+    return {
+      ignored: false,
+      amount,
+      description: extractCleanTitle(text, 'nubank', 'expense'),
+      type: 'expense',
+      paymentMethod: 'Crédito',
+      tagId: 'tag-nubank-credito',
+      tagName: 'Nubank / Crédito',
+      tagColor: '#8b5cf6',
+      tagIcon: 'CreditCard',
+      origin: 'nubank',
+    };
+  }
+
+  // 4. Fallback Google Pay / Carteira / Genérico
+  return {
+    ignored: false,
+    amount,
+    description: extractCleanTitle(text, 'google_pay', 'expense'),
+    type: 'expense',
+    paymentMethod: 'Crédito',
+    tagId: 'tag-google-pay',
+    tagName: 'Google Pay / Auto',
+    tagColor: '#3b82f6',
+    tagIcon: 'Smartphone',
+    origin: 'google_pay',
+  };
+}
+
+// Mantém export por retrocompatibilidade caso seja importado externamente
+export function parseGooglePayNotification(text: string): { amount: number | null; description: string } {
+  const c = classifyNotification(text);
+  return { amount: c.amount, description: c.description };
 }
 
 async function readRawBody(req: VercelRequest): Promise<string> {
@@ -98,7 +340,6 @@ export function parseFlexiblePayload(rawText: string): Record<string, any> {
   const raw = rawText.trim();
   if (!raw) return {};
 
-  // 1. Tenta JSON.parse direto
   try {
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === 'object') return parsed;
@@ -107,16 +348,14 @@ export function parseFlexiblePayload(rawText: string): Record<string, any> {
     // Continua para estratégias tolerantes
   }
 
-  // 2. Sanitiza quebras de linha e caracteres de controle não escapados (comum no MacroDroid {not_text})
   const sanitized = raw.replace(/[\u0000-\u001F]+/g, ' ');
   try {
     const parsed = JSON.parse(sanitized);
     if (parsed && typeof parsed === 'object') return parsed;
   } catch {
-    // Continua para extração por regex / form-urlencoded
+    // Continua
   }
 
-  // 3. Tenta application/x-www-form-urlencoded (ex.: textoNotificacao=...&valor=...)
   if (!sanitized.startsWith('{') && sanitized.includes('=')) {
     const params = new URLSearchParams(sanitized);
     const obj: Record<string, string> = {};
@@ -136,7 +375,6 @@ export function parseFlexiblePayload(rawText: string): Record<string, any> {
     }
   }
 
-  // 4. Extração resiliente via Regex quando JSON tiver aspas internas sem escape
   const result: Record<string, any> = {};
 
   const textFieldMatch = sanitized.match(
@@ -144,6 +382,11 @@ export function parseFlexiblePayload(rawText: string): Record<string, any> {
   );
   if (textFieldMatch && textFieldMatch[1]) {
     result.textoNotificacao = textFieldMatch[1].trim();
+  }
+
+  const originFieldMatch = sanitized.match(/"(?:origem|app|titulo|title)"\s*:\s*"([^"]*)"/i);
+  if (originFieldMatch && originFieldMatch[1]) {
+    result.origem = originFieldMatch[1].trim();
   }
 
   const descFieldMatch = sanitized.match(/"(?:descricao|description)"\s*:\s*"([^"]*)"/i);
@@ -170,7 +413,6 @@ export function parseFlexiblePayload(rawText: string): Record<string, any> {
     return result;
   }
 
-  // 5. Fallback final: trata o corpo inteiro como texto da notificação
   return { textoNotificacao: sanitized };
 }
 
@@ -178,8 +420,6 @@ async function extractRequestPayload(req: VercelRequest): Promise<Record<string,
   let body: Record<string, any> = {};
 
   try {
-    // Em @vercel/node, acessar req.body dispara JSON.parse quando Content-Type é application/json.
-    // Se houver quebras de linha não escapadas em {not_text}, o getter de req.body lança "Invalid JSON".
     const rawBodyProp = req.body;
     if (typeof rawBodyProp === 'string') {
       body = parseFlexiblePayload(rawBodyProp);
@@ -189,7 +429,6 @@ async function extractRequestPayload(req: VercelRequest): Promise<Record<string,
       body = parseFlexiblePayload(rawBodyProp.toString('utf8'));
     }
   } catch {
-    // req.body falhou ao fazer parse automático -> lê o stream restaurado pelo runtime da Vercel
     const rawStr = await readRawBody(req);
     body = parseFlexiblePayload(rawStr);
   }
@@ -211,9 +450,17 @@ function getQueryParam(req: VercelRequest, key: string): string {
   return '';
 }
 
+function normalizePaymentMethod(raw: string): 'Pix' | 'Crédito' | 'Débito' | 'Dinheiro' {
+  const l = raw.toLowerCase().trim();
+  if (l === 'pix') return 'Pix';
+  if (l === 'credito' || l === 'crédito' || l.includes('crédito') || l.includes('credito')) return 'Crédito';
+  if (l === 'debito' || l === 'débito' || l.includes('débito') || l.includes('debito')) return 'Débito';
+  if (l === 'dinheiro') return 'Dinheiro';
+  return 'Crédito';
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
-    // CORS Headers
     res.setHeader('Access-Control-Allow-Credentials', 'true');
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
@@ -240,21 +487,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const queryToken = getQueryParam(req, 'token');
     const expectedPin = (process.env.WEBHOOK_SECRET || process.env.VITE_APP_PIN || '1306').toString().trim();
 
-    const isAuthorized = token === expectedPin || queryToken === expectedPin;
-    if (!isAuthorized) {
+    if (token !== expectedPin && queryToken !== expectedPin) {
       return res.status(401).json({
         success: false,
         error: 'Não autorizado. Forneça o token correto no cabeçalho Authorization: Bearer <PIN> ou ?token=<PIN>',
       });
     }
 
-    // 2. Extração segura do payload (nunca gera 500 por erro de parse)
+    // 2. Extração segura do payload
     const body = await extractRequestPayload(req);
 
     const rawDesc = body.descricao ?? body.description ?? getQueryParam(req, 'descricao') ?? getQueryParam(req, 'description');
     const rawValor = body.valor ?? body.amount ?? getQueryParam(req, 'valor') ?? getQueryParam(req, 'amount');
     const rawMethod = body.meioPagamento ?? body.paymentMethod ?? getQueryParam(req, 'meioPagamento') ?? getQueryParam(req, 'paymentMethod');
     const rawTag = body.tag ?? getQueryParam(req, 'tag');
+    const rawOrigin = body.origem ?? body.app ?? body.titulo ?? body.title ?? getQueryParam(req, 'origem') ?? getQueryParam(req, 'app');
     const rawNotif =
       body.textoNotificacao ??
       body.notificationText ??
@@ -264,19 +511,45 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       getQueryParam(req, 'notificationText') ??
       getQueryParam(req, 'text');
 
-    let finalDesc = rawDesc ? String(rawDesc).replace(/[\r\n\t]+/g, ' ').trim() : '';
-    let finalAmount: number | null = rawValor !== undefined && rawValor !== '' ? parseAmountValue(rawValor) : null;
-    const finalMethod = rawMethod ? String(rawMethod).trim() : 'Crédito';
     const rawText = rawNotif ? String(rawNotif).trim() : '';
+    const originHint = rawOrigin ? String(rawOrigin).trim() : '';
 
-    if (rawText && (!finalDesc || finalAmount === null)) {
-      const parsed = parseGooglePayNotification(rawText);
-      if (!finalDesc) finalDesc = parsed.description;
-      if (finalAmount === null) finalAmount = parsed.amount;
+    // Classifica o texto bruto da notificação (Nubank, PicPay Entrada/Saída, Google Pay, Promo)
+    const classified = classifyNotification(rawText, originHint);
+
+    if (classified.ignored && rawValor === undefined) {
+      return res.status(200).json({
+        success: true,
+        ignored: true,
+        message: classified.ignoreReason || 'Notificação promocional ignorada.',
+      });
     }
 
+    let finalDesc = rawDesc ? String(rawDesc).replace(/[\r\n\t]+/g, ' ').trim() : classified.description;
+    let finalAmount: number | null =
+      rawValor !== undefined && rawValor !== '' ? parseAmountValue(rawValor) : classified.amount;
+    const finalType: 'expense' | 'income' =
+      body.tipo === 'income' || body.type === 'income'
+        ? 'income'
+        : body.tipo === 'expense' || body.type === 'expense'
+        ? 'expense'
+        : classified.type;
+    const finalMethod = rawMethod ? normalizePaymentMethod(String(rawMethod)) : classified.paymentMethod;
+
     if (!finalDesc) {
-      finalDesc = 'Compra por Aproximação';
+      finalDesc = finalType === 'income' ? 'Recebimento via Webhook' : 'Compra por Aproximação';
+    }
+
+    // Se veio notificação informativa sem nenhum valor monetário (e sem campo valor explícito), ignora com 200
+    if (finalAmount === null && rawText && (rawValor === undefined || rawValor === '')) {
+      const hasAnyDigit = /\d/.test(rawText);
+      if (!hasAnyDigit) {
+        return res.status(200).json({
+          success: true,
+          ignored: true,
+          message: 'Notificação informativa sem valor financeiro ignorada.',
+        });
+      }
     }
 
     if (finalAmount === null || isNaN(finalAmount) || finalAmount <= 0) {
@@ -291,44 +564,46 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const sql = getDb();
     await ensureTablesAndSeed(sql);
 
-    // Garantir tag Google Pay / Auto
-    const autoTagId = 'tag-google-pay';
+    // Garantir a tag automática da origem detectada (Nubank / Crédito, PicPay / Entrada, PicPay / Pix ou Google Pay / Auto)
     await sql`
       INSERT INTO tags (id, name, color, icon, is_custom)
-      VALUES (${autoTagId}, 'Google Pay / Auto', '#3b82f6', 'Smartphone', true)
+      VALUES (${classified.tagId}, ${classified.tagName}, ${classified.tagColor}, ${classified.tagIcon}, true)
       ON CONFLICT (id) DO UPDATE SET
-        name = 'Google Pay / Auto',
-        color = '#3b82f6';
+        name = EXCLUDED.name,
+        color = EXCLUDED.color;
     `;
 
-    const txId = 'tx-gpay-' + Date.now();
+    const txId = `tx-${classified.origin}-${Date.now()}`;
     const today = new Date().toISOString().split('T')[0];
-    const tagIds = [autoTagId];
+    const tagIds = [classified.tagId];
+    const tagNames = [classified.tagName];
 
     if (rawTag && String(rawTag).trim()) {
-      const existingTag = await sql`SELECT id FROM tags WHERE LOWER(name) = LOWER(${String(rawTag).trim()}) LIMIT 1;`;
+      const existingTag = await sql`SELECT id, name FROM tags WHERE LOWER(name) = LOWER(${String(rawTag).trim()}) LIMIT 1;`;
       if (existingTag.length > 0 && !tagIds.includes(existingTag[0].id)) {
         tagIds.push(existingTag[0].id);
+        tagNames.push(existingTag[0].name);
       }
     }
 
     // 4. Inserir no Neon
     await sql`
       INSERT INTO transactions (id, description, amount, type, date, payment_method, tag_ids)
-      VALUES (${txId}, ${finalDesc}, ${finalAmount}, 'expense', ${today}, ${finalMethod}, ${tagIds});
+      VALUES (${txId}, ${finalDesc}, ${finalAmount}, ${finalType}, ${today}, ${finalMethod}, ${tagIds});
     `;
 
     return res.status(200).json({
       success: true,
-      message: 'Compra registrada com sucesso no Meu Cofrinho!',
+      ignored: false,
+      message: `${finalType === 'income' ? 'Entrada' : 'Saída'} registrada com sucesso no Meu Cofrinho!`,
       transaction: {
         id: txId,
         description: finalDesc,
         amount: finalAmount,
-        type: 'expense',
+        type: finalType,
         date: today,
         paymentMethod: finalMethod,
-        tags: ['Google Pay / Auto'],
+        tags: tagNames,
       },
     });
   } catch (err: any) {
