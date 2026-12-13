@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useFinance } from '../context/FinanceContext';
 import {
   IncomeSource,
@@ -31,7 +31,9 @@ import {
   RotateCcw
 } from 'lucide-react';
 
-export const SettingsManager: React.FC = () => {
+export type SettingsTab = 'income' | 'exact' | 'variable' | 'goals' | 'automation' | 'marcozero';
+
+export const SettingsManager: React.FC<{ initialTab?: SettingsTab }> = ({ initialTab }) => {
   const {
     state,
     addIncomeSource,
@@ -50,7 +52,13 @@ export const SettingsManager: React.FC = () => {
   } = useFinance();
 
   // Tab
-  const [activeTab, setActiveTab] = useState<'income' | 'exact' | 'variable' | 'goals' | 'automation' | 'marcozero'>('income');
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab || 'income');
+
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
 
   // Marco Zero states
   const [mzAccountBalance, setMzAccountBalance] = useState(
@@ -355,6 +363,14 @@ export const SettingsManager: React.FC = () => {
             💰 Renda ({state.incomeSources.length})
           </button>
           <button
+            onClick={() => setActiveTab('marcozero')}
+            className={`px-3 py-1.5 text-xs font-bold rounded-lg transition whitespace-nowrap cursor-pointer flex items-center gap-1 ${
+              activeTab === 'marcozero' ? 'bg-rose-600 text-white shadow-2xs' : 'text-rose-700 bg-rose-50'
+            }`}
+          >
+            <RotateCcw className="w-3.5 h-3.5" /> Marco Zero
+          </button>
+          <button
             onClick={() => setActiveTab('exact')}
             className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition whitespace-nowrap cursor-pointer ${
               activeTab === 'exact' ? 'bg-white text-emerald-700 shadow-2xs' : 'text-slate-600'
@@ -385,14 +401,6 @@ export const SettingsManager: React.FC = () => {
             }`}
           >
             <Smartphone className="w-3.5 h-3.5" /> Webhooks Auto
-          </button>
-          <button
-            onClick={() => setActiveTab('marcozero')}
-            className={`px-3 py-1.5 text-xs font-bold rounded-lg transition whitespace-nowrap cursor-pointer flex items-center gap-1 ${
-              activeTab === 'marcozero' ? 'bg-rose-600 text-white shadow-2xs' : 'text-rose-700 bg-rose-50'
-            }`}
-          >
-            <RotateCcw className="w-3.5 h-3.5" /> Marco Zero
           </button>
         </div>
       </div>

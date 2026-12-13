@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useFinance } from './context/FinanceContext';
 import { Dashboard } from './components/Dashboard';
 import { TagsManager } from './components/TagsManager';
-import { SettingsManager } from './components/SettingsManager';
+import { SettingsManager, SettingsTab } from './components/SettingsManager';
 import { AuditClosure } from './components/AuditClosure';
 import { QuickTransactionModal } from './components/QuickTransactionModal';
 import { BankImportModal } from './components/BankImportModal';
@@ -31,6 +31,7 @@ import {
 export const App: React.FC = () => {
   const { state, replaceState, isNeonConnected, syncWithNeon } = useFinance();
   const [currentTab, setCurrentTab] = useState<'dashboard' | 'tags' | 'settings' | 'audit'>('dashboard');
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('income');
   const [isQuickOpen, setIsQuickOpen] = useState(false);
   const [isBankImportOpen, setIsBankImportOpen] = useState(false);
   const [isSupabaseOpen, setIsSupabaseOpen] = useState(false);
@@ -148,6 +149,17 @@ export const App: React.FC = () => {
             </button>
 
             <button
+              onClick={() => {
+                setSettingsInitialTab('marcozero');
+                setCurrentTab('settings');
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 text-rose-700 hover:bg-rose-100 rounded-xl text-xs font-bold border border-rose-200 transition cursor-pointer"
+              title="Ir para Reset Marco Zero"
+            >
+              <RotateCcw className="w-3.5 h-3.5" /> Marco Zero
+            </button>
+
+            <button
               onClick={() => setIsBankImportOpen(true)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-xl text-xs font-bold border border-blue-200 transition cursor-pointer"
               title="Importar extrato CSV ou OFX do banco"
@@ -258,6 +270,16 @@ export const App: React.FC = () => {
             <div className="pt-2 border-t border-slate-100 flex flex-wrap gap-2 text-xs">
               <button
                 onClick={() => {
+                  setSettingsInitialTab('marcozero');
+                  setCurrentTab('settings');
+                  setIsMobileMenuOpen(false);
+                }}
+                className="py-2 px-3 bg-rose-50 text-rose-700 rounded-lg font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" /> Marco Zero
+              </button>
+              <button
+                onClick={() => {
                   handleManualNeonSync();
                   setIsMobileMenuOpen(false);
                 }}
@@ -287,7 +309,7 @@ export const App: React.FC = () => {
         {currentTab === 'dashboard' && <Dashboard onOpenQuickLaunch={() => setIsQuickOpen(true)} />}
         {currentTab === 'audit' && <AuditClosure />}
         {currentTab === 'tags' && <TagsManager />}
-        {currentTab === 'settings' && <SettingsManager />}
+        {currentTab === 'settings' && <SettingsManager initialTab={settingsInitialTab} />}
       </main>
 
       {/* Floating Action Button (UX Mobile-First) - Posicionado para não encobrir os itens da barra */}

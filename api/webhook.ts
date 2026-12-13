@@ -37,6 +37,25 @@ function parseAmountValue(raw: unknown): number | null {
 export function isPromotionalNotification(text: string): boolean {
   const lower = text.toLowerCase();
 
+  // Blindagem absoluta anti-propaganda / indicação (descarta imediatamente)
+  const hardPromoKeywords = [
+    'indica',
+    'indique',
+    'convide',
+    'concorra',
+    'prêmio',
+    'premio',
+    'troco premiado',
+    'ganhe',
+    'chance',
+    'cashback de até',
+    'cashback de ate',
+  ];
+
+  if (hardPromoKeywords.some((kw) => lower.includes(kw))) {
+    return true;
+  }
+
   // Verbos fortes de transação real que nunca devem ser ignorados sozinhos
   const strongTransactionPhrases = [
     'compra aprovada',
@@ -523,6 +542,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(200).json({
         success: true,
         ignored: true,
+        reason: 'promotional_notification',
         message: classified.ignoreReason || 'Notificação promocional ignorada.',
       });
     }
