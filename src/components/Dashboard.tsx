@@ -16,7 +16,9 @@ import {
   Clock,
   Sparkles,
   Zap,
-  DollarSign
+  DollarSign,
+  PiggyBank,
+  Plus
 } from 'lucide-react';
 
 export const Dashboard: React.FC<{ onOpenQuickLaunch: () => void }> = ({ onOpenQuickLaunch }) => {
@@ -27,11 +29,23 @@ export const Dashboard: React.FC<{ onOpenQuickLaunch: () => void }> = ({ onOpenQ
     deleteTransaction,
     toggleExactPaid,
     setVariableActualAmount,
+    addGoal,
+    addGoalContribution,
+    addTransaction,
   } = useFinance();
 
   const [paymentFilter, setPaymentFilter] = useState<string>('all');
   const [tagFilter, setTagFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
+
+  // Estados para Caixinhas / Investimentos
+  const [activeCaixinhaId, setActiveCaixinhaId] = useState<string | null>(null);
+  const [caixinhaActionType, setCaixinhaActionType] = useState<'aporte' | 'rendimento'>('aporte');
+  const [caixinhaAmountStr, setCaixinhaAmountStr] = useState('');
+  const [deductFromAccount, setDeductFromAccount] = useState(true);
+  const [showNewCaixinhaForm, setShowNewCaixinhaForm] = useState(false);
+  const [newCaixinhaName, setNewCaixinhaName] = useState('');
+  const [newCaixinhaBalance, setNewCaixinhaBalance] = useState('');
 
   // Month transactions
   const monthTransactions = useMemo(() => {
@@ -99,6 +113,60 @@ export const Dashboard: React.FC<{ onOpenQuickLaunch: () => void }> = ({ onOpenQ
     return monthTransactions.filter(t => t.type === 'expense' && t.paymentMethod !== 'Crédito').reduce((acc, t) => acc + t.amount, 0);
   }, [monthTransactions]);
 
+  // Marco Zero: separa Saldo Livre em Conta e Fatura Atual do Cartão
+  const isMarcoZero = !!state.marcoZero?.enabled;
+  const freeAccountBalance = isMarcoZero
+    ? (state.marcoZero?.initialAccountBalance || 0) + manualIncomes - directDebitedSpent
+    : currentEstimatedBalance;
+  const totalCreditInvoice = (isMarcoZero ? state.marcoZero?.initialCreditInvoice || 0 : 0) + creditSpent;
+
+  // Total Investido em Caixinhas / Metas
+  const totalInvested = useMemo(() => {
+    return state.goals.reduce((acc, g) => acc + g.currentBalance, 0);
+  }, [state.goals]);
+
+  const handleConfirmCaixinhaMovement = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeCaixinhaId) return;
+    const val = parseFloat(caixinhaAmountStr.replace(',', '.'));
+    if (isNaN(val) || val <= 0) return;
+
+    const targetGoal = state.goals.find(g => g.id === activeCaixinhaId);
+    addGoalContribution(activeCaixinhaId, val);
+
+    if (caixinhaActionType === 'aporte' && deductFromAccount && targetGoal) {
+      addTransaction({
+        description: `Aporte: ${targetGoal.name}`,
+        amount: val,
+        type: 'expense',
+        date: new Date().toISOString().split('T')[0],
+        paymentMethod: 'Pix',
+        tagIds: [],
+      });
+    }
+
+    setCaixinhaAmountStr('');
+    setActiveCaixinhaId(null);
+  };
+
+  const handleCreateCaixinha = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCaixinhaName.trim()) return;
+    const initialBal = parseFloat(newCaixinhaBalance.replace(',', '.')) || 0;
+    addGoal({
+      name: newCaixinhaName.trim(),
+      targetRule: 'ValorManual',
+      multiplier: 1,
+      manualTargetAmount: Math.max(1000, initialBal * 2 || 5000),
+      currentBalance: Math.max(0, initialBal),
+      category: 'investment',
+      notes: 'Caixinha / Investimento',
+    });
+    setNewCaixinhaName('');
+    setNewCaixinhaBalance('');
+    setShowNewCaixinhaForm(false);
+  };
+
   // Tags lookup map
   const tagMap = useMemo(() => new Map(state.tags.map(t => [t.id, t])), [state.tags]);
 
@@ -136,17 +204,23 @@ export const Dashboard: React.FC<{ onOpenQuickLaunch: () => void }> = ({ onOpenQ
 
       {/* Main KPI Cards Grid */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        {/* Card 1: Saldo Estimado */}
+        {/* Card 1: Saldo Livre em Conta */}
         <div className="bg-gradient-to-br from-emerald-600 to-teal-700 text-white p-4 sm:p-5 rounded-2xl shadow-md space-y-1">
           <div className="flex items-center justify-between opacity-90">
-            <span className="text-[11px] font-semibold tracking-wider uppercase">Saldo Estimado</span>
+            <span className="text-[11px] font-semibold tracking-wider uppercase">
+              {isMarcoZero ? 'Saldo Livre em Conta' : 'Saldo Estimado'}
+            </span>
             <Wallet className="w-4 h-4" />
           </div>
           <p className="text-2xl sm:text-3xl font-black tracking-tight">
-            {formatCurrency(currentEstimatedBalance)}
+            {formatCurrency(freeAccountBalance)}
           </p>
           <p className="text-[10px] sm:text-xs text-emerald-100/90 pt-1">
-            {currentEstimatedBalance >= 0 ? '🟢 Sobra para investir' : '🔴 Caixa negativo no mês'}
+            {isMarcoZero
+              ? `Inicial: ${formatCurrency(state.marcoZero?.initialAccountBalance || 0)} (separado das caixinhas)`
+              : currentEstimatedBalance >= 0
+              ? '🟢 Sobra para investir'
+              : '🔴 Caixa negativo no mês'}
           </p>
         </div>
 
@@ -185,11 +259,171 @@ export const Dashboard: React.FC<{ onOpenQuickLaunch: () => void }> = ({ onOpenQ
             <CreditCard className="w-4 h-4 text-purple-500" />
           </div>
           <p className="text-xl sm:text-2xl font-black text-purple-700">
-            {formatCurrency(creditSpent)}
+            {formatCurrency(totalCreditInvoice)}
           </p>
           <p className="text-[10px] text-slate-400">
-            Débito/Pix direto: {formatCurrency(directDebitedSpent)}
+            {isMarcoZero && (state.marcoZero?.initialCreditInvoice || 0) > 0
+              ? `Inicial: ${formatCurrency(state.marcoZero?.initialCreditInvoice || 0)} + Mês: ${formatCurrency(creditSpent)}`
+              : `Débito/Pix direto: ${formatCurrency(directDebitedSpent)}`}
           </p>
+        </div>
+      </div>
+
+      {/* Investimentos & Caixinhas (Separado do Saldo Livre em Conta) */}
+      <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/80 shadow-2xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center">
+              <PiggyBank className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="font-bold text-slate-800 text-sm sm:text-base">
+                Investimentos & Caixinhas
+              </h2>
+              <p className="text-[11px] text-slate-400">
+                Patrimônio investido separado do seu saldo livre em conta corrente
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 self-end sm:self-auto">
+            <div className="text-right">
+              <span className="text-[10px] uppercase font-bold text-slate-400 block">Total Investido</span>
+              <span className="text-lg font-black text-purple-700">{formatCurrency(totalInvested)}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowNewCaixinhaForm(!showNewCaixinhaForm)}
+              className="inline-flex items-center gap-1 px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 rounded-xl text-xs font-bold transition cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" /> Nova Caixinha
+            </button>
+          </div>
+        </div>
+
+        {showNewCaixinhaForm && (
+          <form onSubmit={handleCreateCaixinha} className="p-3 bg-purple-50/60 border border-purple-200 rounded-xl grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">Nome da Caixinha</label>
+              <input
+                type="text"
+                placeholder="Ex: Caixinha Turbo Nubank"
+                value={newCaixinhaName}
+                onChange={(e) => setNewCaixinhaName(e.target.value)}
+                className="w-full px-3 py-1.5 bg-white border border-purple-200 rounded-lg text-xs outline-none focus:ring-2 focus:ring-purple-500"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">Saldo Atual (R$)</label>
+              <input
+                type="text"
+                inputMode="decimal"
+                placeholder="0,00"
+                value={newCaixinhaBalance}
+                onChange={(e) => setNewCaixinhaBalance(e.target.value)}
+                className="w-full px-3 py-1.5 bg-white border border-purple-200 rounded-lg text-xs outline-none focus:ring-2 focus:ring-purple-500"
+              />
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                className="flex-1 py-1.5 px-3 bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs rounded-lg cursor-pointer"
+              >
+                Criar
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowNewCaixinhaForm(false)}
+                className="py-1.5 px-3 bg-white text-slate-500 border border-slate-200 text-xs rounded-lg cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
+          </form>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {state.goals.map((g) => (
+            <div key={g.id} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-purple-100 text-purple-800">
+                    {g.category === 'investment' ? 'Caixinha / Investimento' : 'Meta / Reserva'}
+                  </span>
+                  <h3 className="font-bold text-slate-800 text-sm mt-1">{g.name}</h3>
+                </div>
+                <span className="text-lg font-black text-slate-900">{formatCurrency(g.currentBalance)}</span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveCaixinhaId(g.id);
+                    setCaixinhaActionType('aporte');
+                    setCaixinhaAmountStr('');
+                  }}
+                  className="flex-1 py-1.5 px-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition cursor-pointer"
+                >
+                  + Aporte
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveCaixinhaId(g.id);
+                    setCaixinhaActionType('rendimento');
+                    setCaixinhaAmountStr('');
+                  }}
+                  className="flex-1 py-1.5 px-2.5 bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold rounded-lg transition cursor-pointer"
+                >
+                  + Rendimento
+                </button>
+              </div>
+
+              {activeCaixinhaId === g.id && (
+                <form onSubmit={handleConfirmCaixinhaMovement} className="pt-2 border-t border-slate-200 space-y-2 animate-in fade-in duration-150">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-slate-500">R$</span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      autoFocus
+                      placeholder={caixinhaActionType === 'aporte' ? 'Valor do aporte (ex: 100,00)' : 'Valor do rendimento (ex: 5,40)'}
+                      value={caixinhaAmountStr}
+                      onChange={(e) => setCaixinhaAmountStr(e.target.value)}
+                      className="flex-1 px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
+                      required
+                    />
+                    <button
+                      type="submit"
+                      className="px-3 py-1.5 bg-slate-900 text-white text-xs font-bold rounded-lg cursor-pointer"
+                    >
+                      Salvar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveCaixinhaId(null)}
+                      className="px-2 py-1.5 text-xs text-slate-500 hover:text-slate-800 cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  {caixinhaActionType === 'aporte' && (
+                    <label className="flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={deductFromAccount}
+                        onChange={(e) => setDeductFromAccount(e.target.checked)}
+                        className="rounded text-emerald-600"
+                      />
+                      Descontar do Saldo Livre em Conta (lançar saída Pix)
+                    </label>
+                  )}
+                </form>
+              )}
+            </div>
+          ))}
         </div>
       </div>
 

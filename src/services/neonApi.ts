@@ -4,7 +4,7 @@ export async function fetchNeonData(): Promise<{ success: boolean; data?: Partia
   try {
     const res = await fetch('/api/data', {
       headers: {
-        'Accept': 'application/json',
+        Accept: 'application/json',
       },
     });
 
@@ -36,7 +36,7 @@ export async function syncNeonData(state: AppState): Promise<{ success: boolean;
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Accept': 'application/json',
+        Accept: 'application/json',
       },
       body: JSON.stringify({
         incomeSources: state.incomeSources,
@@ -46,6 +46,7 @@ export async function syncNeonData(state: AppState): Promise<{ success: boolean;
         tags: state.tags,
         transactions: state.transactions,
         audits: state.audits,
+        marcoZero: state.marcoZero,
       }),
     });
 
@@ -65,6 +66,28 @@ export async function syncNeonData(state: AppState): Promise<{ success: boolean;
     return { success: false, error: json.error || 'Erro ao sincronizar com Neon' };
   } catch (err: any) {
     console.warn('syncNeonData aviso:', err?.message || err);
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+export async function sendNeonAction(payload: Record<string, any>): Promise<{ success: boolean; message?: string; error?: string }> {
+  try {
+    const res = await fetch('/api/data', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+
+    const json = await res.json();
+    if (res.ok && json.success) {
+      return { success: true, message: json.message };
+    }
+    return { success: false, error: json.error || `HTTP ${res.status}` };
+  } catch (err: any) {
+    console.warn('sendNeonAction aviso:', err?.message || err);
     return { success: false, error: err?.message || String(err) };
   }
 }

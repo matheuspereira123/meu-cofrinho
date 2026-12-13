@@ -10,8 +10,15 @@ import {
   MonthlyAuditRecord,
 } from '../types';
 import { loadLocalState, saveLocalState, getSupabaseClient } from '../services/storage';
-import { fetchNeonData, syncNeonData } from '../services/neonApi';
+import { fetchNeonData, syncNeonData, sendNeonAction } from '../services/neonApi';
 import { getCurrentMonthKey } from '../utils/formatters';
+
+export interface MarcoZeroInput {
+  initialAccountBalance: number;
+  initialCreditInvoice: number;
+  initialInvestmentBalance: number;
+  caixinhaName?: string;
+}
 
 interface FinanceContextType {
   state: AppState;
@@ -52,6 +59,8 @@ interface FinanceContextType {
   syncWithSupabase: () => Promise<{ success: boolean; message: string }>;
   // Neon sync
   syncWithNeon: () => Promise<{ success: boolean; message?: string }>;
+  // Marco Zero
+  resetMarcoZero: (input: MarcoZeroInput) => Promise<{ success: boolean; message: string }>;
   // Full State Import
   replaceState: (newState: AppState) => void;
   resetToInitial: () => void;
@@ -145,14 +154,11 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const deleteTransaction = (id: string) => {
-    setState(prev => {
-      const next = {
-        ...prev,
-        transactions: prev.transactions.filter(t => t.id !== id),
-      };
-      syncNeonData(next).catch(() => {});
-      return next;
-    });
+    setState(prev => ({
+      ...prev,
+      transactions: prev.transactions.filter(t => t.id !== id),
+    }));
+    sendNeonAction({ action: 'delete_transaction', id }).catch(() => {});
   };
 
   const addTag = (tag: Omit<Tag, 'id'>) => {
@@ -361,14 +367,11 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const deleteGoal = (id: string) => {
-    setState(prev => {
-      const next = {
-        ...prev,
-        goals: prev.goals.filter(g => g.id !== id),
-      };
-      syncNeonData(next).catch(() => {});
-      return next;
-    });
+    setState(prev => ({
+      ...prev,
+      goals: prev.goals.filter(g => g.id !== id),
+    }));
+    sendNeonAction({ action: 'delete_goal', id }).catch(() => {});
   };
 
   const addGoalContribution = (goalId: string, amount: number) => {
@@ -434,6 +437,70 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
+  const resetMarcoZero = async (input: MarcoZeroInput): Promise<{ success: boolean; message: string }> => {
+    const today = new Date().toISOString().split('T')[0];
+    const caixinhaLabel = (input.caixinhaName || 'Caixinha Turbo Nubank').trim();
+
+    const newMarcoZero = {
+      enabled: true,
+      date: today,
+      initialAccountBalance: Math.max(0, input.initialAccountBalance),
+      initialCreditInvoice: Math.max(0, input.initialCreditInvoice),
+    };
+
+    // Atualiza ou cria a Caixinha de Investimento com o saldo informado
+    const existingInvestment = state.goals.find(g => g.category === 'investment');
+    const updatedGoals: FinancialGoal[] = existingInvestment
+      ? state.goals.map(g =>
+          g.id === existingInvestment.id
+            ? { ...g, name: caixinhaLabel, currentBalance: Math.max(0, input.initialInvestmentBalance) }
+            : g
+        )
+      : [
+          ...state.goals,
+          {
+            id: 'goal-caixinha-1',
+            name: caixinhaLabel,
+            targetRule: 'ValorManual',
+            multiplier: 1,
+            manualTargetAmount: Math.max(1000, input.initialInvestmentBalance * 2 || 5000),
+            currentBalance: Math.max(0, input.initialInvestmentBalance),
+            category: 'investment',
+            notes: 'Saldo investido separado da conta corrente',
+          },
+        ];
+
+    const resetExact = state.exactFixedExpenses.map(e => ({ ...e, isPaid: false }));
+    const resetVariable = state.variableFixedExpenses.map(v => ({ ...v, actualAmount: undefined }));
+
+    setState(prev => ({
+      ...prev,
+      transactions: [],
+      audits: {},
+      marcoZero: newMarcoZero,
+      goals: updatedGoals,
+      exactFixedExpenses: resetExact,
+      variableFixedExpenses: resetVariable,
+    }));
+
+    const res = await sendNeonAction({
+      action: 'marco_zero_reset',
+      marcoZero: newMarcoZero,
+      goals: updatedGoals,
+      exactFixedExpenses: resetExact,
+      variableFixedExpenses: resetVariable,
+    });
+
+    if (res.success) {
+      setIsNeonConnected(true);
+      return { success: true, message: 'Marco Zero aplicado! Lançamentos de teste limpos no dispositivo e no Neon.' };
+    }
+    return {
+      success: true,
+      message: 'Marco Zero aplicado localmente! (Sincronize com o Neon quando estiver online).',
+    };
+  };
+
   const replaceState = (newState: AppState) => {
     setState(newState);
     syncNeonData(newState).catch(() => {});
@@ -476,6 +543,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         updateSupabaseConfig,
         syncWithSupabase,
         syncWithNeon,
+        resetMarcoZero,
         replaceState,
         resetToInitial,
       }}

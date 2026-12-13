@@ -146,7 +146,7 @@ export function extractCleanTitle(text: string, origin: 'nubank' | 'picpay' | 'g
   // Caso 2 (PicPay Entrada): "Você recebeu um Pix de R$ 80,00 de Maria Oliveira" ou "Pix recebido de R$ 200,00 - Carlos Eduardo"
   if (type === 'income') {
     const receivedFromMatch = clean.match(
-      /(?:r\$\s*[\d.,]+)\s*(?:de|da|do|por|-|–)\s+([A-Za-z0-9À-ÿ\s&.'/-]+?)(?:\s+(?:via|pelo|no|na|em|\(|••••|\*|\.|$))/i
+      /(?:r\$\s*[\d.,]+)\s*(?:de|da|do|por|-|–)\s+([A-Za-z0-9À-ÿ\s&.'/-]+?)(?:\s+(?:via|pelo|no|na|em|\(|••••|\*)|\s*(?:\.|$))/i
     );
     if (receivedFromMatch && receivedFromMatch[1].trim().length > 1) {
       const name = receivedFromMatch[1].trim();
@@ -226,7 +226,9 @@ export function classifyNotification(text: string, originHint?: string): Notific
       'deposito recebido',
     ];
 
-    const isPicPayIncome = picpayIncomeKeywords.some((kw) => lower.includes(kw));
+    const isPicPayIncome =
+      picpayIncomeKeywords.some((kw) => lower.includes(kw)) ||
+      (lower.includes('enviou') && (lower.includes('para você') || lower.includes('para voce')));
 
     if (isPicPayIncome) {
       return {

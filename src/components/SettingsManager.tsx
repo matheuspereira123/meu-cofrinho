@@ -27,7 +27,8 @@ import {
   Check,
   Send,
   Zap,
-  ShieldCheck
+  ShieldCheck,
+  RotateCcw
 } from 'lucide-react';
 
 export const SettingsManager: React.FC = () => {
@@ -45,10 +46,27 @@ export const SettingsManager: React.FC = () => {
     addGoal,
     updateGoal,
     deleteGoal,
+    resetMarcoZero,
   } = useFinance();
 
   // Tab
-  const [activeTab, setActiveTab] = useState<'income' | 'exact' | 'variable' | 'goals' | 'automation'>('income');
+  const [activeTab, setActiveTab] = useState<'income' | 'exact' | 'variable' | 'goals' | 'automation' | 'marcozero'>('income');
+
+  // Marco Zero states
+  const [mzAccountBalance, setMzAccountBalance] = useState(
+    state.marcoZero?.initialAccountBalance?.toString() || '0'
+  );
+  const [mzCreditInvoice, setMzCreditInvoice] = useState(
+    state.marcoZero?.initialCreditInvoice?.toString() || '0'
+  );
+  const [mzInvestmentBalance, setMzInvestmentBalance] = useState(
+    state.goals.find(g => g.category === 'investment')?.currentBalance?.toString() || '0'
+  );
+  const [mzCaixinhaName, setMzCaixinhaName] = useState(
+    state.goals.find(g => g.category === 'investment')?.name || 'Caixinha Turbo Nubank'
+  );
+  const [isResettingMz, setIsResettingMz] = useState(false);
+  const [mzStatusMsg, setMzStatusMsg] = useState<string | null>(null);
 
   // Income modal/form states
   const [incomeName, setIncomeName] = useState('');
@@ -277,10 +295,17 @@ export const SettingsManager: React.FC = () => {
 
       const data = await res.json();
       if (res.ok && data.success) {
-        setWebhookStatus({
-          type: 'success',
-          message: `Sucesso! Registrado: "${data.transaction?.description}" - ${formatCurrency(data.transaction?.amount)} na tag ${data.transaction?.tags?.[0]}`,
-        });
+        if (data.ignored) {
+          setWebhookStatus({
+            type: 'success',
+            message: `Ignorado corretamente: ${data.message}`,
+          });
+        } else {
+          setWebhookStatus({
+            type: 'success',
+            message: `Sucesso! [${data.transaction?.type === 'income' ? 'Entrada' : 'Saída'}] "${data.transaction?.description}" - ${formatCurrency(data.transaction?.amount)} (${data.transaction?.paymentMethod}) na tag ${data.transaction?.tags?.[0]}`,
+          });
+        }
       } else {
         setWebhookStatus({
           type: 'error',
@@ -359,10 +384,142 @@ export const SettingsManager: React.FC = () => {
               activeTab === 'automation' ? 'bg-emerald-600 text-white shadow-2xs' : 'text-emerald-700 bg-emerald-50'
             }`}
           >
-            <Smartphone className="w-3.5 h-3.5" /> Google Pay Auto
+            <Smartphone className="w-3.5 h-3.5" /> Webhooks Auto
+          </button>
+          <button
+            onClick={() => setActiveTab('marcozero')}
+            className={`px-3 py-1.5 text-xs font-bold rounded-lg transition whitespace-nowrap cursor-pointer flex items-center gap-1 ${
+              activeTab === 'marcozero' ? 'bg-rose-600 text-white shadow-2xs' : 'text-rose-700 bg-rose-50'
+            }`}
+          >
+            <RotateCcw className="w-3.5 h-3.5" /> Marco Zero
           </button>
         </div>
       </div>
+
+      {/* TAB 6: RESET MARCO ZERO */}
+      {activeTab === 'marcozero' && (
+        <div className="space-y-6 animate-in fade-in duration-200">
+          <div className="bg-white p-6 rounded-2xl border-2 border-rose-200 shadow-sm space-y-5">
+            <div className="flex items-start gap-3 border-b border-slate-100 pb-4">
+              <div className="w-10 h-10 rounded-xl bg-rose-100 text-rose-700 flex items-center justify-center flex-shrink-0">
+                <RotateCcw className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Reset Marco Zero (Iniciar Controle Real do Zero)
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Limpa todos os lançamentos de teste anteriores no app e no banco Neon, mantendo suas contas fixas e tags, e define os saldos reais de partida de hoje.
+                </p>
+              </div>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!confirm('Tem certeza que deseja limpar todos os lançamentos anteriores e iniciar o Marco Zero com esses saldos?')) {
+                  return;
+                }
+                setIsResettingMz(true);
+                setMzStatusMsg(null);
+                const parseNum = (s: string) => parseFloat(s.replace(',', '.')) || 0;
+                const res = await resetMarcoZero({
+                  initialAccountBalance: parseNum(mzAccountBalance),
+                  initialCreditInvoice: parseNum(mzCreditInvoice),
+                  initialInvestmentBalance: parseNum(mzInvestmentBalance),
+                  caixinhaName: mzCaixinhaName,
+                });
+                setIsResettingMz(false);
+                setMzStatusMsg(res.message);
+              }}
+              className="space-y-4"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Saldo Inicial Livre em Conta (R$)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="Ex: 1250,00"
+                    value={mzAccountBalance}
+                    onChange={(e) => setMzAccountBalance(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-bold outline-none focus:ring-2 focus:ring-emerald-500"
+                    required
+                  />
+                  <p className="text-[11px] text-slate-400 mt-1">Dinheiro disponível hoje na conta corrente / Pix.</p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Fatura Atual do Cartão de Crédito (R$)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="Ex: 420,00"
+                    value={mzCreditInvoice}
+                    onChange={(e) => setMzCreditInvoice(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-bold outline-none focus:ring-2 focus:ring-purple-500"
+                    required
+                  />
+                  <p className="text-[11px] text-slate-400 mt-1">Valor já acumulado na fatura aberta do cartão.</p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Nome da Caixinha / Investimento
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Ex: Caixinha Turbo Nubank"
+                    value={mzCaixinhaName}
+                    onChange={(e) => setMzCaixinhaName(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-bold outline-none focus:ring-2 focus:ring-purple-500"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Saldo em Investimentos / Caixinha (R$)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="Ex: 500,00"
+                    value={mzInvestmentBalance}
+                    onChange={(e) => setMzInvestmentBalance(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-bold outline-none focus:ring-2 focus:ring-purple-500"
+                    required
+                  />
+                  <p className="text-[11px] text-slate-400 mt-1">Ficará separado do seu saldo livre em conta.</p>
+                </div>
+              </div>
+
+              {mzStatusMsg && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-xs font-bold text-emerald-800 flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+                  <span>{mzStatusMsg}</span>
+                </div>
+              )}
+
+              <div className="pt-2 flex justify-end">
+                <button
+                  type="submit"
+                  disabled={isResettingMz}
+                  className="px-5 py-2.5 bg-rose-600 hover:bg-rose-700 active:scale-95 text-white text-xs font-extrabold rounded-xl shadow-md transition flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  {isResettingMz ? 'Aplicando Marco Zero...' : 'Executar Reset Marco Zero'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* TAB 5: AUTOMATION GOOGLE PAY (WEBHOOK) */}
       {activeTab === 'automation' && (
@@ -430,6 +587,37 @@ export const SettingsManager: React.FC = () => {
                 <Zap className="w-4 h-4 text-emerald-400" />
                 Testar o Webhook Agora (Simular Notificação)
               </span>
+
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setWebhookTestText('Nubank: Compra aprovada no valor de R$ 24,90 em Padaria Pão Quente')}
+                  className="px-2.5 py-1 bg-purple-500/20 hover:bg-purple-500/30 border border-purple-400/30 rounded-lg text-[11px] text-purple-200 cursor-pointer"
+                >
+                  💜 Nubank Crédito
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWebhookTestText('PicPay: João Silva enviou R$ 150,00 para você via Pix')}
+                  className="px-2.5 py-1 bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/30 rounded-lg text-[11px] text-emerald-200 cursor-pointer"
+                >
+                  💚 PicPay Entrada
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWebhookTestText('PicPay: Você pagou R$ 32,00 para Lanchonete Bom Sabor')}
+                  className="px-2.5 py-1 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/30 rounded-lg text-[11px] text-rose-200 cursor-pointer"
+                >
+                  💸 PicPay Saída
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWebhookTestText('Nubank: Aproveite empréstimo pré-aprovado de até R$ 5.000,00!')}
+                  className="px-2.5 py-1 bg-slate-500/20 hover:bg-slate-500/30 border border-slate-400/30 rounded-lg text-[11px] text-slate-300 cursor-pointer"
+                >
+                  🚫 Promo Ignorada
+                </button>
+              </div>
 
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
