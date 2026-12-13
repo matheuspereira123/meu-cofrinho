@@ -209,7 +209,7 @@ export function extractCleanTitle(text: string, origin: 'nubank' | 'picpay' | 'g
 
 export function classifyNotification(text: string, originHint?: string): NotificationClassification {
   const combined = `${originHint || ''} ${text}`.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
-  const lower = combined.toLowerCase();
+  const fullText = combined.toLowerCase();
 
   // 1. Verificar notificações promocionais / informativas sem transação real
   if (isPromotionalNotification(combined)) {
@@ -228,91 +228,82 @@ export function classifyNotification(text: string, originHint?: string): Notific
     };
   }
 
-  const amount = extractAmountFromText(text) ?? extractAmountFromText(combined);
+  const amount = extractAmountFromText(combined) ?? extractAmountFromText(text);
 
-  // 2. Origem PicPay
-  if (lower.includes('picpay')) {
-    const picpayIncomeKeywords = [
-      'recebeu',
-      'enviou para você',
-      'enviou para voce',
-      'pix recebido',
-      'transferência recebida',
-      'transferencia recebida',
-      'salário',
-      'salario',
-      'depósito recebido',
-      'deposito recebido',
-    ];
+  // PASSO A — Identificar o Banco/Meio
+  let paymentMethod: 'Pix' | 'Crédito' | 'Débito' | 'Dinheiro' = 'Crédito';
+  let origin: 'nubank' | 'picpay' | 'google_pay' = 'google_pay';
 
-    const isPicPayIncome =
-      picpayIncomeKeywords.some((kw) => lower.includes(kw)) ||
-      (lower.includes('enviou') && (lower.includes('para você') || lower.includes('para voce')));
+  if (fullText.includes('picpay') || fullText.includes('pix')) {
+    paymentMethod = 'Pix';
+    origin = fullText.includes('picpay') ? 'picpay' : 'picpay';
+  } else if (fullText.includes('nubank') || fullText.includes('nu pagamentos') || fullText.includes('crédito') || fullText.includes('credito')) {
+    paymentMethod = 'Crédito';
+    origin = 'nubank';
+  }
 
-    if (isPicPayIncome) {
-      return {
-        ignored: false,
-        amount,
-        description: extractCleanTitle(text, 'picpay', 'income'),
-        type: 'income',
-        paymentMethod: 'Pix',
-        tagId: 'tag-picpay-entrada',
-        tagName: 'PicPay / Entrada',
-        tagColor: '#10b981',
-        tagIcon: 'ArrowDownLeft',
-        origin: 'picpay',
-      };
+  // PASSO B — Identificar Direção (Entrada + vs. Saída -) — TESTAR ENTRADA PRIMEIRO
+  const incomePhrases = [
+    'você recebeu',
+    'voce recebeu',
+    'enviou um pix para você',
+    'enviou um pix para voce',
+    'enviou para você',
+    'enviou para voce',
+    'pix recebido',
+    'transferência recebida',
+    'transferencia recebida',
+    'depósito recebido',
+    'deposito recebido',
+    'salário',
+    'salario',
+  ];
+
+  let type: 'expense' | 'income' = 'expense';
+  if (incomePhrases.some((phrase) => fullText.includes(phrase))) {
+    type = 'income';
+  } else {
+    type = 'expense';
+  }
+
+  // PASSO C — Tags
+  let tagId = 'tag-google-pay';
+  let tagName = 'Google Pay / Auto';
+  let tagColor = '#3b82f6';
+  let tagIcon = 'Smartphone';
+
+  if (paymentMethod === 'Pix') {
+    if (type === 'income') {
+      tagId = 'tag-picpay-entrada';
+      tagName = 'PicPay / Entrada';
+      tagColor = '#10b981';
+      tagIcon = 'ArrowDownLeft';
+    } else {
+      tagId = 'tag-picpay-pix';
+      tagName = 'PicPay / Pix';
+      tagColor = '#16a34a';
+      tagIcon = 'Send';
     }
-
-    // PicPay Saída (enviou, pagou, pix enviado, pagamento realizado, transferência realizada)
-    return {
-      ignored: false,
-      amount,
-      description: extractCleanTitle(text, 'picpay', 'expense'),
-      type: 'expense',
-      paymentMethod: 'Pix',
-      tagId: 'tag-picpay-pix',
-      tagName: 'PicPay / Pix',
-      tagColor: '#16a34a',
-      tagIcon: 'Send',
-      origin: 'picpay',
-    };
+  } else if (origin === 'nubank' || fullText.includes('compra aprovada') || fullText.includes('compra no crédito') || fullText.includes('compra no credito')) {
+    origin = 'nubank';
+    paymentMethod = 'Crédito';
+    tagId = 'tag-nubank-credito';
+    tagName = 'Nubank / Crédito';
+    tagColor = '#8b5cf6';
+    tagIcon = 'CreditCard';
   }
 
-  // 3. Origem Nubank
-  if (
-    lower.includes('nubank') ||
-    lower.includes('nu pagamentos') ||
-    lower.includes('compra no crédito') ||
-    lower.includes('compra no credito') ||
-    lower.includes('compra aprovada')
-  ) {
-    return {
-      ignored: false,
-      amount,
-      description: extractCleanTitle(text, 'nubank', 'expense'),
-      type: 'expense',
-      paymentMethod: 'Crédito',
-      tagId: 'tag-nubank-credito',
-      tagName: 'Nubank / Crédito',
-      tagColor: '#8b5cf6',
-      tagIcon: 'CreditCard',
-      origin: 'nubank',
-    };
-  }
-
-  // 4. Fallback Google Pay / Carteira / Genérico
   return {
     ignored: false,
     amount,
-    description: extractCleanTitle(text, 'google_pay', 'expense'),
-    type: 'expense',
-    paymentMethod: 'Crédito',
-    tagId: 'tag-google-pay',
-    tagName: 'Google Pay / Auto',
-    tagColor: '#3b82f6',
-    tagIcon: 'Smartphone',
-    origin: 'google_pay',
+    description: extractCleanTitle(text || combined, origin, type),
+    type,
+    paymentMethod,
+    tagId,
+    tagName,
+    tagColor,
+    tagIcon,
+    origin,
   };
 }
 
@@ -522,7 +513,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const rawValor = body.valor ?? body.amount ?? getQueryParam(req, 'valor') ?? getQueryParam(req, 'amount');
     const rawMethod = body.meioPagamento ?? body.paymentMethod ?? getQueryParam(req, 'meioPagamento') ?? getQueryParam(req, 'paymentMethod');
     const rawTag = body.tag ?? getQueryParam(req, 'tag');
-    const rawOrigin = body.origem ?? body.app ?? body.titulo ?? body.title ?? getQueryParam(req, 'origem') ?? getQueryParam(req, 'app');
+    const rawOrigin = [
+      body.app,
+      body.origem,
+      body.title,
+      body.titulo,
+      getQueryParam(req, 'app'),
+      getQueryParam(req, 'origem'),
+      getQueryParam(req, 'title'),
+      getQueryParam(req, 'titulo'),
+    ]
+      .filter(Boolean)
+      .join(' | ');
     const rawNotif =
       body.textoNotificacao ??
       body.notificationText ??
@@ -535,7 +537,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const rawText = rawNotif ? String(rawNotif).trim() : '';
     const originHint = rawOrigin ? String(rawOrigin).trim() : '';
 
-    // Classifica o texto bruto da notificação (Nubank, PicPay Entrada/Saída, Google Pay, Promo)
+    // Classifica o texto completo concatenado (app + title + text)
     const classified = classifyNotification(rawText, originHint);
 
     if (classified.ignored && rawValor === undefined) {
